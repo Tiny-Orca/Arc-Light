@@ -1,0 +1,130 @@
+import fs from 'fs';
+import path from 'path';
+import { pathToFileURL } from 'url';
+import config from './config.js';
+import db from './libreria/db.js';
+import serializer from './libreria/utils2.js';
+import utils from './libreria/utils.js';
+
+export class CommandHandler {
+  #commands = new Map();
+  #aliases = new Map();
+  #hooks = [];
+  #cooldowns = new Map();
+  #commandsDir;
+
+  constructor(opts = {}) {
+    this.#commandsDir = opts.commandsDir || config.commandsDir;
+  }
+
+  #scanFiles(dir) {
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const files = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) files.push(...this.#scanFiles(fullPath));
+      else if (entry.isFile() && entry.name.endsWith('.js')) files.push(fullPath);
+    }
+    return files;
+  }
+
+  async loadPlugins(dir = this.#commandsDir) {
+    this.#commands.clear();
+    this.#aliases.clear();
+    this.#hooks = [];
+    const resolvedDir = path.resolve(dir);
+    for (const file of this.#scanFiles(resolvedDir)) {
+      const mod = await import(`${pathToFileURL(file).href}?t=${Date.now()}`);
+      const plugin = mod.default || mod;
+      if (!plugin) continue;
+      if (path.basename(file).startsWith('_') || typeof plugin.before === 'function') {
+        this.#hooks.push(plugin);
+      }
+      if (plugin.name && typeof plugin.execute === 'function') {
+        const relFolder = path.relative(resolvedDir, path.dirname(file));
+        const category = plugin.category || relFolder || 'general';
+        const name = plugin.name.toLowerCase();
+        this.#commands.set(name, { ...plugin, name, category });
+        if (Array.isArray(plugin.aliases)) {
+          for (const alias of plugin.aliases) this.#aliases.set(alias.toLowerCase(), name);
+        }
+      }
+    }
+    console.log(`[ Handler ] ${this.#commands.size} comandos y ${this.#hooks.length} hooks cargados`);
+    return this;
+  }
+
+  #matchPrefix(body) {
+    return config.prefixes.find(p => body.startsWith(p)) || null;
+  }
+
+  #checkCooldown(sender, cmdName, cooldownMs) {
+    if (!cooldownMs) return 0;
+    const key = `${sender}:${cmdName}`;
+    const now = Date.now();
+    const expiresAt = this.#cooldowns.get(key) || 0;
+    if (now < expiresAt) return expiresAt - now;
+    this.#cooldowns.set(key, now + cooldownMs);
+    if (this.#cooldowns.size > 2000) {
+      for (const [k, exp] of this.#cooldowns) {
+        if (now >= exp) this.#cooldowns.delete(k);
+      }
+    }
+    return 0;
+  }
+
+  async handleMessage(bot, rawMsg) {
+    const m = await serializer.serialize(bot, rawMsg);
+    if (!m) return;
+    const user = db.getUser(m.sender);
+    const group = m.isGroup ? db.getGroup(m.chat) : null;
+    for (const hook of this.#hooks) {
+      const fn = hook.before || hook.execute;
+      if (typeof fn !== 'function') continue;
+      const stop = await fn(m, { bot, db, utils, group, user });
+      if (stop === true) return;
+    }
+    const prefix = this.#matchPrefix(m.body);
+    if (!prefix) return;
+    const args = m.body.slice(prefix.length).trim().split(/\s+/);
+    const invoked = args.shift()?.toLowerCase();
+    if (!invoked) return;
+    const cmdName = this.#aliases.get(invoked) || invoked;
+    const cmd = this.#commands.get(cmdName);
+    if (!cmd) return;
+    if (!m.isOwner && (user.banned || group?.banned)) return;
+    if (cmd.owner && !m.isOwner) return m.reply('> 🌳 El comando está reservado para el dueño.');
+    if (cmd.group && !m.isGroup) return m.reply('> 🌳 Este comando solo funciona en grupos.');
+    if (cmd.private && m.isGroup) return m.reply('> 🌳 Este comando actualmente no funciona en grupos.');
+    if (cmd.admin && !m.isAdmin) return m.reply('> 🌳 Necesitas ser administrador para ejecutar esta solicitud.');
+    if (cmd.botAdmin && !m.isBotAdmin) return m.reply('> 🌳 El bot necesita ser administrador.');
+    if (!m.isOwner && this.#checkCooldown(m.sender, cmd.name, cmd.cooldown ?? 0) > 0) return;
+    db.updateUser(m.sender, { commandsUsed: (user.commandsUsed || 0) + 1 });
+    await cmd.execute(m, {
+      bot,
+      args,
+      text: args.join(' '),
+      prefix,
+      command: cmd.name,
+      db,
+      utils,
+      handler: this,
+    });
+  }
+
+  get commands() {
+    return Array.from(this.#commands.values());
+  }
+
+  get categories() {
+    const grouped = new Map();
+    for (const cmd of this.#commands.values()) {
+      if (cmd.hidden) continue;
+      if (!grouped.has(cmd.category)) grouped.set(cmd.category, []);
+      grouped.get(cmd.category).push(cmd);
+    }
+    return grouped;
+  }
+}
+
+export default new CommandHandler();

@@ -1,0 +1,15 @@
+{
+  "name": "arc-wb",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "dependencies": {
+    "bugleys": "github:naut21/Baileys",
+    "node-webpmux": "^3.2.0",
+    "pino": "^9.6.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}
