@@ -93,6 +93,7 @@ export class CommandHandler {
     const cmd = this.#commands.get(cmdName);
     if (!cmd) return;
     if (!m.isOwner && (user.banned || group?.banned)) return;
+    m.read().catch(() => {});
     if (cmd.owner && !m.isOwner) return m.reply('> 🌳 El comando está reservado para el dueño.');
     if (cmd.group && !m.isGroup) return m.reply('> 🌳 Este comando solo funciona en grupos.');
     if (cmd.private && m.isGroup) return m.reply('> 🌳 Este comando actualmente no funciona en grupos.');

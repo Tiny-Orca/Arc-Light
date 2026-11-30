@@ -104,17 +104,27 @@ class YtVideo {
     try {
       const res = await fetch(`${url}&hl=es`, { headers: this.#hdr });
       if (res.ok) {
-        const p = this.#json(await res.text(), 'ytInitialPlayerResponse =');
+        const html = await res.text();
+        const p = this.#json(html, 'ytInitialPlayerResponse =');
         const d = p?.videoDetails;
-        if (d) {
-          info.title = d.title;
-          info.author = d.author;
-          info.duration = this.#dur(d.lengthSeconds);
-          info.views = this.#views(d.viewCount);
-          info.published = this.#date(p?.microformat?.playerMicroformatRenderer?.publishDate);
-        }
+        const c = this.#json(html, 'ytInitialData =')?.contents?.twoColumnWatchNextResults?.results?.results?.contents || [];
+        const pri = c.find(x => x.videoPrimaryInfoRenderer)?.videoPrimaryInfoRenderer;
+        const sec = c.find(x => x.videoSecondaryInfoRenderer)?.videoSecondaryInfoRenderer;
+        const vc = pri?.viewCount?.videoViewCountRenderer;
+        info.title = d?.title || pri?.title?.runs?.map(r => r.text).join('') || null;
+        info.author = d?.author || sec?.owner?.videoOwnerRenderer?.title?.runs?.[0]?.text || null;
+        info.duration = d?.lengthSeconds ? this.#dur(d.lengthSeconds) : null;
+        info.views = this.#views(d?.viewCount ?? vc?.originalViewCount ?? vc?.shortViewCount?.simpleText ?? vc?.viewCount?.simpleText);
+        info.published = this.#date(p?.microformat?.playerMicroformatRenderer?.publishDate ?? pri?.dateText?.simpleText);
       }
     } catch {}
+    if (!info.duration) {
+      try {
+        const sh = await fetch(`https://www.youtube.com/shorts/${id}?hl=es`, { headers: this.#hdr });
+        const ms = sh.ok ? (await sh.text()).match(/"approxDurationMs":"(\d+)"/)?.[1] : null;
+        if (ms) info.duration = this.#dur(Math.round(+ms / 1000));
+      } catch {}
+    }
     if (!info.title) {
       const o = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`).then(r => r.ok ? r.json() : {}).catch(() => ({}));
       info.title = o.title || 'Sin título';

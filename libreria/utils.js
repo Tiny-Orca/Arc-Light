@@ -2,7 +2,7 @@ import { downloadContentFromMessage } from 'bugleys';
 
 export class Utils {
   #urlPattern = /https?:\/\/[^\s/$.?#].[^\s]*/i;
-  #ignoredSuffixes = ['@g.us', '@broadcast', '@lid'];
+  #ignoredSuffixes = ['@g.us', '@broadcast'];
 
   constructor(opts = {}) {
     if (opts.urlPattern) this.#urlPattern = opts.urlPattern;
@@ -12,8 +12,20 @@ export class Utils {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
 
+  isLid(jid = '') {
+    return jid.endsWith('@lid');
+  }
+
+  isPn(jid = '') {
+    return jid.endsWith('@s.whatsapp.net');
+  }
+
   normalizeJid(jid = '') {
     if (!jid) return '';
+    if (jid.endsWith('@lid')) {
+      const clean = jid.split(':')[0].replace(/[^0-9]/g, '');
+      return clean ? `${clean}@lid` : jid;
+    }
     if (this.#ignoredSuffixes.some(suffix => jid.endsWith(suffix))) return jid;
     const clean = jid.split(':')[0].replace(/[^0-9]/g, '');
     return clean ? `${clean}@s.whatsapp.net` : jid;

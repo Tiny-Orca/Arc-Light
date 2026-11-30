@@ -12,6 +12,7 @@ export class MessageSerializer {
     stickerMessage: 'sticker',
     documentMessage: 'document',
   };
+
   constructor(opts = {}) {
     this.#cacheTtlMs = opts.cacheTtlMs ?? 60_000;
   }
@@ -51,6 +52,44 @@ export class MessageSerializer {
     }
   }
 
+  #matchParticipant(participants, { jid, lid }) {
+    return participants.find(p => {
+      const ids = [p.id, p.phoneNumber, p.lid].filter(Boolean).map(x => utils.normalizeJid(x));
+      return (jid && ids.includes(jid)) || (lid && ids.includes(lid));
+    });
+  }
+
+  async #resolveUser(sock, primary = '', alt = '', participants = []) {
+    const cands = [primary, alt].filter(Boolean).map(x => utils.normalizeJid(x));
+    let jid = cands.find(x => utils.isPn(x)) || '';
+    let lid = cands.find(x => utils.isLid(x)) || '';
+    if ((!jid || !lid) && participants.length) {
+      const part = this.#matchParticipant(participants, { jid, lid });
+      if (part) {
+        const pIds = [part.id, part.phoneNumber, part.lid].filter(Boolean).map(x => utils.normalizeJid(x));
+        if (!jid) jid = pIds.find(x => utils.isPn(x)) || '';
+        if (!lid) lid = pIds.find(x => utils.isLid(x)) || '';
+      }
+    }
+    const map = sock?.signalRepository?.lidMapping;
+    if (map) {
+      if (!jid && lid) {
+        try {
+          const pn = await map.getPNForLID(lid);
+          if (pn) jid = utils.normalizeJid(pn);
+        } catch {}
+      }
+      if (!lid && jid) {
+        try {
+          const l = await map.getLIDForPN(jid);
+          if (l) lid = utils.normalizeJid(l);
+        } catch {}
+      }
+    }
+    const resolved = jid || lid || utils.normalizeJid(primary);
+    return { jid: resolved, lid: lid || null, number: utils.extractNumber(resolved) };
+  }
+
   invalidateGroup(jid) {
     this.#groupCache.delete(jid);
   }
@@ -62,32 +101,37 @@ export class MessageSerializer {
     const type = getContentType(content);
     const chat = rawMsg.key.remoteJid;
     const isGroup = chat.endsWith('@g.us');
-    const botJid = utils.normalizeJid(sock?.user?.id);
-    const rawSender = rawMsg.key.fromMe ? botJid : isGroup ? rawMsg.key.participant : chat;
-    const sender = utils.normalizeJid(rawSender);
-    const senderNumber = utils.extractNumber(sender);
-    const isOwner = config.owners.includes(senderNumber) || rawMsg.key.fromMe;
+    const groupMetadata = isGroup && sock ? await this.#getGroupMeta(sock, chat) : null;
+    const participants = groupMetadata?.participants || [];
+    const botUser = await this.#resolveUser(sock, sock?.user?.id, sock?.user?.lid, participants);
+    const senderInfo = rawMsg.key.fromMe
+      ? botUser
+      : await this.#resolveUser(
+          sock,
+          isGroup ? rawMsg.key.participant : chat,
+          isGroup ? rawMsg.key.participantAlt : rawMsg.key.remoteJidAlt,
+          participants,
+        );
+    const isOwner = config.owners.includes(senderInfo.number) || Boolean(rawMsg.key.fromMe);
     const msgNode = content[type];
     const contextInfo = msgNode?.contextInfo || {};
     let isAdmin = false;
     let isBotAdmin = false;
-    let groupMetadata = null;
-    if (isGroup && sock) {
-      groupMetadata = await this.#getGroupMeta(sock, chat);
-      if (groupMetadata?.participants) {
-        const senderPart = groupMetadata.participants.find(p => utils.normalizeJid(p.id) === sender);
-        const botPart = groupMetadata.participants.find(p => utils.normalizeJid(p.id) === botJid);
-        isAdmin = Boolean(senderPart?.admin) || isOwner;
-        isBotAdmin = Boolean(botPart?.admin);
-      }
+    if (isGroup && participants.length) {
+      const senderPart = this.#matchParticipant(participants, senderInfo);
+      const botPart = this.#matchParticipant(participants, botUser);
+      isAdmin = Boolean(senderPart?.admin) || isOwner;
+      isBotAdmin = Boolean(botPart?.admin);
     }
     const m = {
       raw: rawMsg,
       id: rawMsg.key.id,
       chat,
       isGroup,
-      sender,
-      senderNumber,
+      sender: senderInfo.jid,
+      senderJid: senderInfo.jid,
+      senderLid: senderInfo.lid,
+      senderNumber: senderInfo.number,
       pushName: rawMsg.pushName || 'Usuario',
       type,
       msg: msgNode,
@@ -98,6 +142,7 @@ export class MessageSerializer {
       isBotAdmin,
       groupMetadata,
       quoted: null,
+      read: async () => sock?.readMessages([rawMsg.key]),
       reply: async (payload, options = {}) => {
         const msgContent = typeof payload === 'string' ? { text: payload } : payload;
         return bot.send(chat, msgContent, { quoted: rawMsg, ...options });
@@ -113,18 +158,20 @@ export class MessageSerializer {
       const qContent = this.#unwrapMessage(contextInfo.quotedMessage);
       const qType = getContentType(qContent);
       const qNode = qContent?.[qType];
-      const qSender = utils.normalizeJid(contextInfo.participant);
+      const qUser = await this.#resolveUser(sock, contextInfo.participant, '', participants);
       const qKey = {
         remoteJid: chat,
-        fromMe: qSender === botJid,
+        fromMe: qUser.jid === botUser.jid || (Boolean(qUser.lid) && qUser.lid === botUser.lid),
         id: contextInfo.stanzaId,
-        participant: isGroup ? qSender : undefined,
+        participant: isGroup ? contextInfo.participant : undefined,
       };
       m.quoted = {
         id: contextInfo.stanzaId,
         chat,
-        sender: qSender,
-        senderNumber: utils.extractNumber(qSender),
+        sender: qUser.jid,
+        senderJid: qUser.jid,
+        senderLid: qUser.lid,
+        senderNumber: qUser.number,
         type: qType,
         msg: qNode,
         body: this.#extractBody(qContent, qType),
