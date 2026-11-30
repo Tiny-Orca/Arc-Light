@@ -6,6 +6,7 @@ export const config = Object.freeze({
   prefixes: ['!', '.', '/'],
   owners: [
     '50498273976',
+    '51921826291'
   ],
   connection: {
     maxRetries: 10,
