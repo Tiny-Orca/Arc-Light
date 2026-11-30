@@ -5,11 +5,10 @@ import { join } from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { BlockList } from 'node:net';
 import { request } from 'node:https';
-import pb from 'protobufjs/minimal.js';
-import * as baileys from '@rexxhayanasi/elaina-baileys';
+import * as bugleys from 'bugleys';
 
-const Writer = pb.Writer || pb.default?.Writer;
-const proto = baileys.proto || baileys.WAProto || baileys.default?.proto;
+const { proto } = bugleys;
+const writer = () => proto.Message.encode(proto.Message.create({}));
 
 const colors = Object.freeze({
   rosa: 'ff69b4', pink: 'ff69b4',
@@ -28,8 +27,8 @@ export default {
   aliases: ['settema', 'theme', 'temagc', 'wallpaper'],
   description: 'Cambia el color o fondo del grupo',
 
-  async execute(m, { text, prefix = '.', sock, conn, isOwner = false }) {
-    const client = sock || conn;
+  async execute(m, { bot, text, args, prefix = '.', isOwner = false }) {
+    const client = bot?.sock;
     const chat = m.chat || m.key?.remoteJid || '';
 
     if (!chat.endsWith('@g.us')) {
@@ -39,7 +38,7 @@ export default {
     if (!client) return m.reply('> Error: No se recibió la conexión de WhatsApp.');
 
     const theme = new GroupTheme(client);
-    const q = String(text || '').trim();
+    const q = String(text ?? (args || []).join(' ')).trim();
     const target = theme.extractMedia(m);
     const reset = /^(reset|restablecer|clear|hapus|limpar)$/i.test(q);
     const preset = Object.hasOwn(colors, q.toLowerCase()) ? colors[q.toLowerCase()] : null;
@@ -141,7 +140,7 @@ class GroupTheme {
 
   #findMedia(obj, depth = 0, hint = '') {
     if (!obj || typeof obj !== 'object' || depth > 7) return null;
-    if (obj.viewOnce || obj.viewOnceMessage || obj.viewOnceMessageV2 || obj.viewOnceMessageV2Extension || /viewonce/i.test(obj.mtype || '')) return null;
+    if (obj.viewOnce || obj.viewOnceMessage || obj.viewOnceMessageV2 || obj.viewOnceMessageV2Extension || /viewonce/i.test(obj.type || obj.mtype || '')) return null;
 
     if (obj.imageMessage) return this.#findMedia(obj.imageMessage, depth + 1, 'image');
     if (obj.documentMessage && /^image\//i.test(obj.documentMessage.mimetype || '')) {
@@ -162,7 +161,7 @@ class GroupTheme {
       }
     }
 
-    const type = String(obj.mtype || '');
+    const type = String(obj.type || obj.mtype || '');
     const nextHint = /document/i.test(type) ? 'document' : /image/i.test(type) ? 'image' : hint;
     for (const nested of [obj.message, obj.fakeObj?.message, obj.msg]) {
       const found = this.#findMedia(nested, depth + 1, nextHint);
@@ -176,6 +175,11 @@ class GroupTheme {
       if (!holder) continue;
       const found = this.#findMedia(holder);
       if (found) return { holder, ...found };
+      const type = holder.type || holder.mtype;
+      if (holder.viewOnce || holder.msg?.viewOnce || /viewonce/i.test(String(type)) || holder.message?.viewOnceMessage || holder.message?.viewOnceMessageV2 || holder.message?.viewOnceMessageV2Extension) continue;
+      if (typeof holder.download === 'function' && (type === 'imageMessage' || (type === 'documentMessage' && /^image\//i.test(holder.msg?.mimetype || '')))) {
+        return { holder, media: holder.msg || {}, dlType: type === 'documentMessage' ? 'document' : 'image' };
+      }
     }
     return null;
   }
@@ -186,16 +190,22 @@ class GroupTheme {
     return buffer;
   }
 
-  async downloadMedia({ media, dlType }) {
-    const stream = await baileys.downloadContentFromMessage(media, dlType);
-    const chunks = [];
-    let size = 0;
-    for await (const part of stream) {
-      size += part.length;
-      if (size > this.#maxBytes) throw new Error('La imagen supera el límite de 10 MB.');
-      chunks.push(part);
+  async downloadMedia({ holder, media, dlType }) {
+    if (Number(media.fileLength || 0) > this.#maxBytes) throw new Error('La imagen supera el límite de 10 MB.');
+    if (typeof bugleys.downloadContentFromMessage === 'function' && media.mediaKey && (media.directPath || media.url)) {
+      const stream = await bugleys.downloadContentFromMessage(media, dlType);
+      const chunks = [];
+      let size = 0;
+      for await (const part of stream) {
+        size += part.length;
+        if (size > this.#maxBytes) throw new Error('La imagen supera el límite de 10 MB.');
+        chunks.push(part);
+      }
+      return this.#validateImage(Buffer.concat(chunks));
     }
-    return this.#validateImage(Buffer.concat(chunks));
+    if (typeof holder?.download !== 'function') throw new Error('No se pudo descargar la imagen.');
+    const buffer = await holder.download();
+    return this.#validateImage(buffer);
   }
 
   async downloadUrl(input, redirects = 0) {
@@ -341,7 +351,7 @@ class GroupTheme {
     if (ChatThemeSetting?.encode) {
       return ChatThemeSetting.encode(ChatThemeSetting.create(theme)).finish();
     }
-    const w = Writer.create().uint32(8).int64(theme.settingTimestampMs);
+    const w = writer().uint32(8).int64(theme.settingTimestampMs);
     if (theme.clearTheme) w.uint32(16).bool(true);
     else if (theme.solidColor) {
       const c = theme.solidColor;
@@ -355,23 +365,23 @@ class GroupTheme {
 
   async send(chat, meta, me, payload) {
     const sock = this.#sock;
-    if (!Writer || typeof sock.signalRepository?.encryptGroupMessage !== 'function' || typeof sock.sendNode !== 'function' || typeof baileys.writeRandomPadMax16 !== 'function' || typeof baileys.generateMessageIDV2 !== 'function') {
-      throw new Error('La versión de Baileys no es compatible con los temas grupales.');
+    if (!proto?.Message?.encode || typeof sock.signalRepository?.encryptGroupMessage !== 'function' || typeof sock.sendNode !== 'function' || typeof bugleys.writeRandomPadMax16 !== 'function' || typeof bugleys.generateMessageIDV2 !== 'function') {
+      throw new Error('La versión instalada de bugleys no expone las funciones necesarias para temas grupales.');
     }
     const themeBytes = this.#encode(payload);
-    const message = Writer.create().uint32(98).fork().uint32(16).int32(34).uint32(242).bytes(themeBytes).ldelim().finish();
-    const mode = meta.addressingMode || 'lid';
-    const meId = mode === 'lid' && me.lid ? me.lid : me.id;
+    const message = writer().uint32(98).fork().uint32(16).int32(34).uint32(242).bytes(themeBytes).ldelim().finish();
+    const mode = meta.addressingMode || (me.lid ? 'lid' : 'pn');
+    const meId = mode === 'lid' ? me.lid || (me.id?.endsWith('@lid') ? me.id : null) : me.id;
     if (!meId || !me.id) throw new Error('No se pudo identificar la cuenta del bot.');
     const { ciphertext } = await sock.signalRepository.encryptGroupMessage({
       group: chat,
-      data: baileys.writeRandomPadMax16(message),
+      data: bugleys.writeRandomPadMax16(message),
       meId
     });
     await sock.sendNode({
       tag: 'message',
       attrs: {
-        id: baileys.generateMessageIDV2(me.id),
+        id: bugleys.generateMessageIDV2(me.id),
         to: chat,
         type: 'media',
         addressing_mode: mode
