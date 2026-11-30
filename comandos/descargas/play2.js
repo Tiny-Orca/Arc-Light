@@ -12,7 +12,7 @@ export default {
       const info = id ? await yt.getInfo(id) : await yt.search(text);
       const pending = videoPromise || yt.download(info.url);
       const pub = info.published ? `\n> • *Publicado:* ${info.published}` : '';
-      const caption = `🍙 Título: *${info.title}*\n\`Canal:\` ${info.author}\n\`Duración:\` ${info.duration || 'N/A'}\n\`*Vistas:*\` ${info.views || 'N/A'}${pub}\n\`*Enlace:*\` ${info.url}`;
+      const caption = `🍙 Título: *${info.title}*\n\`Canal:\` ${info.author}\n\`Duración:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
       await m.reply({ image: { url: info.thumbnail }, caption });
       const { buffer, filename, quality } = await pending;
       await m.reply({ video: buffer, mimetype: 'video/mp4', fileName: filename, caption: `\`Descargado en ${quality}\`` });
