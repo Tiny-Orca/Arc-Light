@@ -27,12 +27,12 @@ export default {
   aliases: ['settema', 'theme', 'temagc', 'wallpaper'],
   description: 'Cambia el color o fondo del grupo',
 
-  async execute(m, { bot, text, args, prefix = '.', isOwner = false }) {
+  async execute(m, { personality, bot, text, args, prefix = '.', isOwner = false }) {
     const client = bot?.sock;
     const chat = m.chat || m.key?.remoteJid || '';
 
     if (!chat.endsWith('@g.us')) {
-      return m.reply('> 🌳 Este comando solo funciona en grupos.');
+      return m.reply(`> ${personality.emoji('🌳')} Este comando solo funciona en grupos.`);
     }
 
     if (!client) return m.reply('> Error: No se recibió la conexión de WhatsApp.');
@@ -53,10 +53,10 @@ export default {
 
       const checkPermissions = async metadata => {
         if (isOwner !== true && !(await theme.isAdmin(metadata, senderIds))) {
-          return '> 🌳 Solo los administradores del grupo o el propietario del bot pueden cambiar el tema.';
+          return `> ${personality.emoji('🌳')} Solo los administradores del grupo o el propietario del bot pueden cambiar el tema.`;
         }
         if (metadata.restrict && !(await theme.isAdmin(metadata, botIds))) {
-          return '> 🌳 El bot debe ser administrador para modificar la configuración de este grupo.';
+          return `> ${personality.emoji('🌳')} El bot debe ser administrador para modificar la configuración de este grupo.`;
         }
         return null;
       };
@@ -65,11 +65,11 @@ export default {
       if (denied) return m.reply(denied);
 
       if (!q && !target) {
-        return m.reply(`🍙 *Tema del grupo*\n\n\`Color HEX:\` ${prefix}tema #ff69b4\n\`Color rápido:\` ${prefix}tema rosa\n\`Colores:\` rosa, azul, morado, negro, verde, rojo, amarillo, naranja y blanco.\n\`Imagen:\` Responde a una foto o documento de imagen con ${prefix}tema.\n\`Enlace:\` ${prefix}tema https://ejemplo.com/fondo.jpg\n\`Restablecer:\` ${prefix}tema reset`);
+        return m.reply(`${personality.emoji('🍙')} *Tema del grupo*\n\n\`Color HEX:\` ${prefix}tema #ff69b4\n\`Color rápido:\` ${prefix}tema rosa\n\`Colores:\` rosa, azul, morado, negro, verde, rojo, amarillo, naranja y blanco.\n\`Imagen:\` Responde a una foto o documento de imagen con ${prefix}tema.\n\`Enlace:\` ${prefix}tema https://ejemplo.com/fondo.jpg\n\`Restablecer:\` ${prefix}tema reset`);
       }
 
       if (!reset && !hex && !target && !url) {
-        return m.reply(`> 🌳 Formato no válido. Usa ${prefix}tema para ver las opciones.`);
+        return m.reply(`> ${personality.emoji('🌳')} Formato no válido. Usa ${prefix}tema para ver las opciones.`);
       }
 
       await theme.react(m, '🕓');
@@ -103,7 +103,7 @@ export default {
       payload.settingTimestampMs = Date.now();
       await theme.send(chat, meta, me, payload);
       await theme.react(m, '✅');
-      return m.reply(`🍙 *Tema del grupo enviado*\n\`Tema:\` ${label}`);
+      return m.reply(`${personality.emoji('🍙')} *Tema del grupo enviado*\n\`Tema:\` ${label}`);
     } catch (err) {
       await theme.react(m, '❌');
       return m.reply(`> Error: ${err.message || 'No se pudo cambiar el tema.'}`);

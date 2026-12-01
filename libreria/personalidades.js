@@ -1,0 +1,63 @@
+import { readFile } from 'node:fs/promises';
+import config from '../config.js';
+
+const personalities = {
+  default: {
+    get name() { return config.botName; },
+    menu: {
+      get image() { return config.img; },
+    },
+  },
+  marin: {
+    name: 'Marin Kitagawa',
+    menu: {
+      title: 'ᎷᏗᏒᎥᏁ ᏦᎥᏖᏗᎶᏗᏇᏗ',
+      divider: '•——————•°•✿•°•——————•',
+      quote: 'Tienes que decir lo que sientes de verdad por tu propio bien.',
+      image: new URL('./personalidades/marin.jpg', import.meta.url),
+      labels: {
+        commands: '「 🌁 」*Comandos*',
+        version: '「 🤳 」*Actualización*',
+        users: '「 👩‍❤️‍💋‍👩 」*Usuarios*',
+      },
+      report: '> ✎ Si deseas crear un reporte, ejecute el comando "report" o "reporte" y la organización le atenderá.',
+    },
+    emojis: { '🕓': '🌸', '✅': '💖', '❌': '💔', '🌳': '✿', '🍙': '🎀' },
+    commands: {
+      adapter: { emojis: { '✅': '🌸' } },
+      menu: { emojis: { '🕓': '📖' } },
+      ping: { emojis: { '🕓': '⚡' } },
+      play: { emojis: { '🕓': '🎧', '🍙': '🎵' } },
+      play2: { emojis: { '🕓': '🎬', '🍙': '🎞️' } },
+      tema: { emojis: { '🕓': '🎨' } },
+      s: { emojis: { '🕓': '🎀', '✨': '💫' } },
+      canvas: { emojis: { '🕓': '🖌️' } },
+      pull: { emojis: { '🕓': '📦' } },
+    },
+  },
+};
+
+export const personalityIds = Object.keys(personalities);
+
+export function resolvePersonality(id, command) {
+  const key = Object.hasOwn(personalities, id) ? id : 'default';
+  const personality = personalities[key];
+  const settings = Object.hasOwn(personality.commands ?? {}, command)
+    ? personality.commands[command]
+    : {};
+  const emojis = { ...personality.emojis, ...settings.emojis };
+
+  return {
+    id: key,
+    name: personality.name,
+    menu: personality.menu,
+    settings,
+    emoji: original => Object.hasOwn(emojis, original) ? emojis[original] : original,
+  };
+}
+
+export async function personalityImage(source) {
+  if (source instanceof URL && source.protocol === 'file:') return readFile(source);
+  if (Buffer.isBuffer(source)) return source;
+  return source ? { url: String(source) } : null;
+}

@@ -141,6 +141,17 @@ export class MessageSerializer {
       isAdmin,
       isBotAdmin,
       groupMetadata,
+      checkGroupAdmin: async () => {
+        if (!isGroup || !sock) return false;
+        try {
+          const current = await sock.groupMetadata(chat);
+          const participant = this.#matchParticipant(current?.participants || [], senderInfo);
+          return participant?.admin === 'admin' || participant?.admin === 'superadmin'
+            || participant?.isAdmin === true || participant?.isSuperAdmin === true;
+        } catch {
+          return false;
+        }
+      },
       quoted: null,
       read: async () => sock?.readMessages([rawMsg.key]),
       reply: async (payload, options = {}) => {

@@ -8,13 +8,13 @@ export default {
   aliases: ['update', 'gitpull'],
   description: 'Actualiza el repositorio con git pull',
   owner: true,
-  async execute(m, { handler }) {
+  async execute(m, { personality, handler }) {
     await m.react('🕓');
     try {
       const { stdout, stderr } = await execAsync('git pull');
       const output = (stdout || stderr || 'Sin salida.').trim();
       if (!/already up to date/i.test(output)) await handler.loadPlugins();
-      await m.reply(`> 🌳 *Git Pull*\n\`\`\`\n${output}\n\`\`\``);
+      await m.reply(`> ${personality.emoji('🌳')} *Git Pull*\n\`\`\`\n${output}\n\`\`\``);
       await m.react('✅');
     } catch (err) {
       await m.react('❌');

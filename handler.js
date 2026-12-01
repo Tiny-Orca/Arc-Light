@@ -5,6 +5,7 @@ import config from './config.js';
 import db from './libreria/db.js';
 import serializer from './libreria/utils2.js';
 import utils from './libreria/utils.js';
+import { resolvePersonality } from './libreria/personalidades.js';
 
 export class CommandHandler {
   #commands = new Map();
@@ -93,12 +94,16 @@ export class CommandHandler {
     const cmd = this.#commands.get(cmdName);
     if (!cmd) return;
     if (!m.isOwner && (user.banned || group?.banned)) return;
+    const personality = resolvePersonality(group?.personality, cmd.name);
+    const react = m.react;
+    m.react = emoji => react(personality.emoji(emoji));
+    const marker = personality.emoji('🌳');
     m.read().catch(() => {});
-    if (cmd.owner && !m.isOwner) return m.reply('> 🌳 El comando está reservado para el dueño.');
-    if (cmd.group && !m.isGroup) return m.reply('> 🌳 Este comando solo funciona en grupos.');
-    if (cmd.private && m.isGroup) return m.reply('> 🌳 Este comando actualmente no funciona en grupos.');
-    if (cmd.admin && !m.isAdmin) return m.reply('> 🌳 Necesitas ser administrador para ejecutar esta solicitud.');
-    if (cmd.botAdmin && !m.isBotAdmin) return m.reply('> 🌳 El bot necesita ser administrador.');
+    if (cmd.owner && !m.isOwner) return m.reply(`> ${marker} El comando está reservado para el dueño.`);
+    if (cmd.group && !m.isGroup) return m.reply(`> ${marker} Este comando solo funciona en grupos.`);
+    if (cmd.private && m.isGroup) return m.reply(`> ${marker} Este comando actualmente no funciona en grupos.`);
+    if (cmd.admin && !m.isAdmin) return m.reply(`> ${marker} Necesitas ser administrador para ejecutar esta solicitud.`);
+    if (cmd.botAdmin && !m.isBotAdmin) return m.reply(`> ${marker} El bot necesita ser administrador.`);
     if (!m.isOwner && this.#checkCooldown(m.sender, cmd.name, cmd.cooldown ?? 0) > 0) return;
     db.updateUser(m.sender, { commandsUsed: (user.commandsUsed || 0) + 1 });
     await cmd.execute(m, {
@@ -110,7 +115,12 @@ export class CommandHandler {
       db,
       utils,
       handler: this,
+      personality,
     });
+  }
+
+  handleParticipants(_bot, { id }) {
+    serializer.invalidateGroup(id);
   }
 
   get commands() {

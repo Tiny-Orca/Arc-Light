@@ -1018,23 +1018,23 @@ async function collectImages(m) {
   }));
 }
 
-async function buildMessage({ image, caption }) {
-  const text = `> 🌳 ${(caption || 'Aquí tienes tu imagen.').replace(/\n/g, '\n> ')}`;
+async function buildMessage({ image, caption }, personality) {
+  const text = `> ${personality.emoji('🌳')} ${(caption || 'Aquí tienes tu imagen.').replace(/\n/g, '\n> ')}`;
   const { isOpaque } = await openImage(image).stats();
   if (!isOpaque) return { document: image, mimetype: 'image/png', fileName: 'canvas.png', caption: text };
   const jpeg = await openImage(image).jpeg({ quality: 94, chromaSubsampling: '4:4:4' }).toBuffer();
   return { image: jpeg, caption: text };
 }
 
-async function processRequest(m, bot, prompt, images) {
+async function processRequest(m, bot, prompt, images, personality) {
   try {
     const result = await new CanvasAgent().run(prompt, images);
     if (result.rejected) {
       await react(m, '❌');
-      await send(m, bot, `> 🌳 No puedo realizar esta petición: ${result.rejected.slice(0, 500)}`);
+      await send(m, bot, `> ${personality.emoji('🌳')} No puedo realizar esta petición: ${result.rejected.slice(0, 500)}`);
       return;
     }
-    const delivered = await send(m, bot, await buildMessage(result));
+    const delivered = await send(m, bot, await buildMessage(result, personality));
     await react(m, delivered ? '✅' : '❌');
   } catch (error) {
     console.error('[canvas]', error);
@@ -1048,15 +1048,15 @@ export default {
   name: 'canvas',
   aliases: [],
   description: 'Crea y edita imágenes con IA.',
-  async execute(m, { bot, args, prefix }) {
+  async execute(m, { personality, bot, args, prefix }) {
     const prompt = args.join(' ').trim();
     if (!prompt) {
-      return send(m, bot, `> 🌳 Indica qué quieres crear o editar. Puedes enviar o responder una imagen.\n> Ejemplo: *${prefix}canvas un gato con el texto Hola*`);
+      return send(m, bot, `> ${personality.emoji('🌳')} Indica qué quieres crear o editar. Puedes enviar o responder una imagen.\n> Ejemplo: *${prefix}canvas un gato con el texto Hola*`);
     }
 
     const owner = `${m.chat}:${m.sender || m.chat}`;
-    if (queue.has(owner)) return send(m, bot, '> 🌳 Ya tienes una edición en proceso. Espera a que termine.');
-    if (queue.full) return send(m, bot, '> 🌳 Hay muchas ediciones en cola. Intenta en unos minutos.');
+    if (queue.has(owner)) return send(m, bot, `> ${personality.emoji('🌳')} Ya tienes una edición en proceso. Espera a que termine.`);
+    if (queue.full) return send(m, bot, `> ${personality.emoji('🌳')} Hay muchas ediciones en cola. Intenta en unos minutos.`);
 
     const images = collectImages(m).catch(error => {
       console.error('[canvas]', error);
@@ -1070,13 +1070,13 @@ export default {
     const position = queue.add(owner, async () => {
       await announced;
       const buffers = await images;
-      if (buffers) return processRequest(m, bot, prompt, buffers);
+      if (buffers) return processRequest(m, bot, prompt, buffers, personality);
       await react(m, '❌');
       await send(m, bot, '> Error: No se pudo descargar la imagen.');
     });
 
     await react(m, '🕓');
-    if (position) await send(m, bot, `> 🌳 Tu edición quedó en cola, posición *${position}*.`);
+    if (position) await send(m, bot, `> ${personality.emoji('🌳')} Tu edición quedó en cola, posición *${position}*.`);
     announce();
   },
 };

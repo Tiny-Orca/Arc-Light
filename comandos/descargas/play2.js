@@ -2,8 +2,8 @@ export default {
   name: 'play2',
   aliases: ['ytmp4', 'video'],
   description: 'Busca y descarga un video de YouTube en MP4',
-  async execute(m, { text, prefix }) {
-    if (!text) return m.reply(`> 🌳 Ingresa el nombre o enlace de YouTube.\nEjemplo: *${prefix}play2* billie jean`);
+  async execute(m, { personality, text, prefix }) {
+    if (!text) return m.reply(`> ${personality.emoji('🌳')} Ingresa el nombre o enlace de YouTube.\nEjemplo: *${prefix}play2* billie jean`);
     await m.react('🕓');
     const yt = new YtVideo();
     try {
@@ -12,7 +12,7 @@ export default {
       const info = id ? await yt.getInfo(id) : await yt.search(text);
       const pending = videoPromise || yt.download(info.url);
       const pub = info.published ? `\n\`Publicado:\` ${info.published}` : '';
-      const caption = `🍙 Título: *${info.title}*\n\`Canal:\` ${info.author}\n\`Duración:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
+      const caption = `${personality.emoji('🍙')} Título: *${info.title}*\n\`Canal:\` ${info.author}\n\`Duración:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
       await m.reply({ image: { url: info.thumbnail }, caption });
       const { buffer, filename, quality } = await pending;
       await m.reply({ video: buffer, mimetype: 'video/mp4', fileName: filename, caption: `\`Descargado en ${quality}\`` });

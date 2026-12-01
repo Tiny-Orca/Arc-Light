@@ -11,20 +11,20 @@ export default {
   name: 's',
   aliases: ['sticker'],
   description: 'Crea stickers de imágenes, videos (con audio o -noaudio) y stickers.',
-  async execute(m, { bot, args, prefix }) {
+  async execute(m, { personality, bot, args, prefix }) {
     const target = m.quoted || m;
     const isImage = target.type === 'imageMessage';
     const isVideo = target.type === 'videoMessage';
     const isSticker = target.type === 'stickerMessage';
     if (!isImage && !isVideo && !isSticker) {
-      return m.reply(`> 🌳 Responde o envía una imagen, video (máx. 15s) o sticker. Usa *${prefix}s -noaudio* para videos sin audio.`);
+      return m.reply(`> ${personality.emoji('🌳')} Responde o envía una imagen, video (máx. 15s) o sticker. Usa *${prefix}s -noaudio* para videos sin audio.`);
     }
     if (isVideo && Number(target.msg?.seconds || 0) > 15) {
-      return m.reply('> 🌳 El video no debe durar más de *15 segundos*.');
+      return m.reply(`> ${personality.emoji('🌳')} El video no debe durar más de *15 segundos*.`);
     }
     await m.react('🕓');
     const stk = new Sticker();
-    const { noAudio, meta } = stk.parseArgs(args);
+    const { noAudio, meta } = stk.parseArgs(args, personality);
     try {
       const buffer = await target.download();
       if (!buffer?.length) throw new Error('No se pudo descargar el archivo multimedia.');
@@ -52,12 +52,13 @@ class Sticker {
   #encodePatched = Symbol.for('arclight.soundStickerEncode');
   #exifHeader = Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
 
-  parseArgs(args = []) {
+  parseArgs(args, personality) {
     const noAudio = args.some(t => t.toLowerCase() === '-noaudio');
     const raw = args.filter(t => t.toLowerCase() !== '-noaudio').join(' ').trim();
-    if (!raw) return { noAudio, meta: { packname: config.botName, author: config.botName } };
+    const emoji = personality.emoji('✨');
+    if (!raw) return { noAudio, meta: { packname: personality.name, author: personality.name, emoji } };
     const [p, a = ''] = raw.includes('|') ? raw.split('|').map(s => s.trim()) : [raw, ''];
-    return { noAudio, meta: { packname: p, author: a } };
+    return { noAudio, meta: { packname: p, author: a, emoji } };
   }
 
   async #run(command, args) {
@@ -77,8 +78,8 @@ class Sticker {
     });
   }
 
-  async addExif(webpBuf, { packname = config.botName, author = config.botName } = {}) {
-    const json = Buffer.from(JSON.stringify({ 'sticker-pack-name': packname, 'sticker-pack-publisher': author, emojis: ['✨'] }));
+  async addExif(webpBuf, { packname = config.botName, author = config.botName, emoji = '✨' } = {}) {
+    const json = Buffer.from(JSON.stringify({ 'sticker-pack-name': packname, 'sticker-pack-publisher': author, emojis: [emoji] }));
     const exif = Buffer.concat([this.#exifHeader, json]);
     exif.writeUIntLE(json.length, 14, 4);
     const img = new webp.Image();
