@@ -1,318 +1,251 @@
-import makeWASocket, * as baileys from 'bugleys';
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  fetchLatestWaWebVersion,
+  makeCacheableSignalKeyStore,
+  useMultiFileAuthState,
+} from 'baileys';
 import pino from 'pino';
-import readline from 'node:readline/promises';
+import readline from 'readline/promises';
+import { rm } from 'fs/promises';
 import config from './config.js';
 import db from './libreria/db.js';
 import handler from './handler.js';
 
-const { DisconnectReason, fetchLatestBaileysVersion, Browsers } = baileys;
-const logger = pino({ level: process.env.BOT_LOG_LEVEL || 'warn' });
-const normalizePhone = (value) => String(value ?? '').replace(/\D/g, '');
-const validPhone = (value) => /^[1-9]\d{6,14}$/.test(value);
-const reasonOf = (error) => error?.output?.statusCode ?? error?.statusCode ?? error?.data?.statusCode;
+const SESSION_DIR = './Sessions/Owner';
+const MSG_LIMIT = 500;
+const logger = pino({ level: 'silent' });
+const onlyDigits = (value) => String(value ?? '').replace(/\D/g, '');
 
 export class WhatsAppBot {
   #sock = null;
   #config;
   #db;
   #handler;
-  #session = null;
+  #auth = null;
   #phone = '';
-  #input = null;
   #retryCount = 0;
-  #retryTimer = null;
-  #connecting = null;
-  #initializing = null;
-  #closing = null;
+  #reconnectTimer = null;
   #isClosing = false;
-  #ready = false;
-  #version = null;
-  #versionExpires = 0;
-  #writes = Promise.resolve();
+  #msgStore = new Map();
   #stats = { startedAt: null, messagesIn: 0, messagesOut: 0, reconnects: 0 };
 
   constructor(opts = {}) {
     this.#config = opts.config || config;
     this.#db = opts.db || db;
-    this.#handler = opts.handler ?? null;
+    this.#handler = opts.handler || null;
   }
 
-  init() {
-    if (this.#initializing) return this.#initializing;
-    if (this.#isClosing) return Promise.reject(new Error('Bot cerrado'));
-    this.#initializing = this.#initialize().then(() => this);
-    return this.#initializing;
-  }
-
-  async #initialize() {
+  async init() {
+    this.#isClosing = false;
     this.#stats.startedAt = Date.now();
     await this.#handler?.loadPlugins?.();
-    if (this.#isClosing) return;
-    const auth = await this.#db.getAuthState();
-    if (!auth.state.creds.registered) await this.#preparePhone();
-    if (!this.#isClosing) await this.#connect(auth);
+    await this.#loadAuth();
+
+    // Restos de una vinculación incompleta: empezar limpio
+    const { creds } = this.#auth.state;
+    if (!creds.registered && !creds.account) await this.#resetAuth();
+
+    // El número se pide ANTES de abrir el socket, para que no caduque mientras escribes
+    if (!this.#isLinked()) await this.#ensurePhone();
+
+    await this.#connect();
+    return this;
   }
 
-  async #preparePhone() {
-    if (validPhone(this.#phone)) return;
-    const configured = normalizePhone(this.#config.phoneNumber);
-    if (configured) {
-      if (!validPhone(configured)) throw new Error('phoneNumber inválido en config.js');
-      this.#phone = configured;
-      return;
-    }
+  #isLinked() {
+    const { creds } = this.#auth.state;
+    return Boolean(creds.registered || creds.account);
+  }
+
+  async #loadAuth() {
+    this.#auth = await useMultiFileAuthState(SESSION_DIR);
+  }
+
+  async #resetAuth() {
+    await rm(SESSION_DIR, { recursive: true, force: true });
+    await this.#loadAuth();
+  }
+
+  async #ensurePhone() {
+    this.#phone = onlyDigits(this.#config.phoneNumber);
+    if (this.#phone) return;
+
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    this.#input = rl;
     try {
-      while (!this.#isClosing) {
-        const phone = normalizePhone(await rl.question('Ingresa el número con código de país: '));
-        if (validPhone(phone)) {
-          this.#phone = phone;
-          return;
-        }
-        console.warn('[Auth] Número inválido. Incluye el código de país.');
+      while (this.#phone.length < 8) {
+        this.#phone = onlyDigits(await rl.question('☃️ Número con código de país (ej. 51999999999): '));
       }
     } finally {
       rl.close();
-      this.#input = null;
     }
   }
 
   async #getVersion() {
-    if (this.#version && Date.now() < this.#versionExpires) return this.#version;
     try {
-      const { version, error } = await fetchLatestBaileysVersion();
-      if (error) throw error;
-      if (!Array.isArray(version) || version.length !== 3 || !version.every(Number.isInteger)) {
-        throw new Error('Versión de protocolo inválida');
-      }
-      this.#version = version;
-      this.#versionExpires = Date.now() + 3600000;
+      const { version, isLatest } = await fetchLatestWaWebVersion();
+      if (!isLatest) console.warn('No se pudo obtener la versión actual de WhatsApp Web.');
+      return version;
     } catch (err) {
-      console.warn(`[Version] ${err.message}; usando ${this.#version ? 'la última versión conocida' : 'la versión predeterminada de bugleys'}.`);
+      console.warn(`Error obteniendo la versión: ${err.message}`);
+      return undefined;
     }
-    return this.#version;
   }
 
-  #connect(auth) {
-    if (this.#isClosing || this.#session) return Promise.resolve();
-    if (this.#connecting) return this.#connecting;
-    this.#connecting = this.#createSocket(auth).finally(() => {
-      this.#connecting = null;
-    });
-    return this.#connecting;
-  }
-
-  async #createSocket(auth) {
-    await this.#writes;
+  async #connect() {
     if (this.#isClosing) return;
-    auth ??= await this.#db.getAuthState();
-    if (!auth.state.creds.registered) await this.#preparePhone();
+    this.#destroySocket();
+
     const version = await this.#getVersion();
-    if (this.#isClosing || this.#session) return;
-    const connection = this.#config.connection ?? {};
+    if (this.#isClosing) return;
+    const { state, saveCreds } = this.#auth;
+
     const sock = makeWASocket({
-      ...(version ? { version } : {}),
-      ...(typeof Browsers?.macOS === 'function' ? { browser: Browsers.macOS('Chrome') } : {}),
-      auth: auth.state,
+      ...(version && { version }),
       logger,
-      markOnlineOnConnect: connection.markOnlineOnConnect ?? false,
+      browser: Browsers.macOS('Chrome'),
+      auth: {
+        creds: state.creds,
+        keys: makeCacheableSignalKeyStore(state.keys, logger),
+      },
+      markOnlineOnConnect: this.#config.connection?.markOnlineOnConnect ?? false,
       syncFullHistory: false,
-      keepAliveIntervalMs: 30000,
-      connectTimeoutMs: 30000
+      getMessage: async (key) => this.#msgStore.get(`${key.remoteJid}:${key.id}`),
     });
-    const session = { sock, auth, listeners: [], pairing: false, closed: false };
-    this.#session = session;
+
     this.#sock = sock;
-    this.#ready = false;
-    try {
-      this.#registerEvents(session);
-    } catch (err) {
-      this.#dispose(session);
-      throw err;
-    }
+    this.#registerEvents(sock, saveCreds);
   }
 
-  #active(session) {
-    return !this.#isClosing && !session.closed && this.#session === session;
-  }
+  #registerEvents(sock, saveCreds) {
+    let pairingRequested = false; // uno por socket
 
-  #listen(session, event, callback) {
-    const listener = (...args) => {
-      if (!this.#active(session)) return;
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+      if (sock !== this.#sock) return;
       try {
-        Promise.resolve(callback(...args)).catch((err) => {
-          console.error(`[${event}] ${err?.message ?? err}`);
-        });
-      } catch (err) {
-        console.error(`[${event}] ${err?.message ?? err}`);
-      }
-    };
-    session.sock.ev.on(event, listener);
-    session.listeners.push([event, listener]);
-  }
-
-  #registerEvents(session) {
-    this.#listen(session, 'creds.update', (update) => {
-      if (update && typeof update === 'object') Object.assign(session.auth.state.creds, update);
-      this.#writes = this.#writes.then(() => session.auth.saveCreds(update)).catch((err) => {
-        console.error(`[Auth] No se pudieron guardar las credenciales: ${err.message}`);
-      });
-      return this.#writes;
-    });
-
-    this.#listen(session, 'connection.update', async (update) => {
-      const { connection, lastDisconnect, qr } = update;
-      if (connection === 'close') {
-        this.#disconnect(session, lastDisconnect?.error);
-        return;
-      }
-      if (connection === 'open') {
-        this.#retryCount = 0;
-        this.#ready = true;
-        console.log(`[${this.#config.botName || 'Bot'}] Conectado`);
-        return;
-      }
-      if (qr && !session.auth.state.creds.registered && !session.pairing) {
-        await this.#requestPairing(session);
-      }
-    });
-
-    this.#listen(session, 'messages.upsert', async ({ messages, type }) => {
-      if (!this.#ready || type !== 'notify') return;
-      for (const rawMsg of messages ?? []) {
-        if (!this.#active(session) || !this.#ready) break;
-        if (!rawMsg?.message || rawMsg.key?.fromMe || rawMsg.key?.remoteJid === 'status@broadcast') continue;
-        this.#stats.messagesIn++;
-        try {
-          await this.#handler?.handleMessage?.(this, rawMsg);
-        } catch (err) {
-          console.error(`[Handler] ${err?.message ?? err}`);
+        // El evento "qr" indica que el socket ya está listo para pedir el código
+        if (qr && !this.#isLinked() && !pairingRequested) {
+          pairingRequested = true;
+          const code = await sock.requestPairingCode(this.#phone);
+          console.log(`🍙 Código: ${code.match(/.{1,4}/g)?.join('-') ?? code}`);
         }
-      }
-    });
-
-    this.#listen(session, 'group-participants.update', async (update) => {
-      if (this.#ready) await this.#handler?.handleParticipants?.(this, update);
-    });
-  }
-
-  async #requestPairing(session) {
-    if (!this.#active(session) || session.pairing || session.auth.state.creds.registered) return;
-    session.pairing = true;
-    try {
-      const code = await session.sock.requestPairingCode(this.#phone);
-      if (!this.#active(session)) return;
-      if (typeof code !== 'string' || !code.length) throw new Error('Código de vinculación vacío');
-      console.log(`[Auth] Código de vinculación: ${code.match(/.{1,4}/g).join('-')}`);
-      console.log('[Auth] Introduce el código en Dispositivos vinculados de WhatsApp.');
-    } catch (err) {
-      if (!this.#active(session)) return;
-      console.error(`[Auth] Error de vinculación: ${err?.message ?? err}`);
-      this.#disconnect(session, err);
-    }
-  }
-
-  #dispose(session) {
-    if (session.closed) return;
-    session.closed = true;
-    if (this.#session === session) {
-      this.#session = null;
-      this.#sock = null;
-      this.#ready = false;
-    }
-    for (const [event, listener] of session.listeners) {
-      try {
-        if (typeof session.sock.ev.off === 'function') session.sock.ev.off(event, listener);
-        else session.sock.ev.removeListener?.(event, listener);
+        if (connection === 'open') {
+          this.#retryCount = 0;
+          console.log(`[${this.#config.botName}] Conectado ✔️`);
+        }
+        if (connection === 'close') await this.#handleDisconnect(lastDisconnect);
       } catch (err) {
-        console.warn(`[Socket] ${err.message}`);
+        console.error(`[Conexión] ${err.message}`);
+        if (sock === this.#sock) sock.end(err);
       }
-    }
-    session.listeners.length = 0;
+    });
+
+    sock.ev.on('messages.upsert', ({ messages, type }) => {
+      for (const msg of messages) {
+        if (!msg.message) continue;
+        this.#remember(msg.key, msg.message);
+        if (type !== 'notify' || msg.key.fromMe || msg.key.remoteJid === 'status@broadcast') continue;
+        this.#stats.messagesIn++;
+        // Sin await: un comando lento no bloquea a los demás
+        void this.#safeRun('Handler', () => this.#handler?.handleMessage?.(this, msg));
+      }
+    });
+
+    sock.ev.on('group-participants.update', (update) => {
+      void this.#safeRun('GroupEvent', () => this.#handler?.handleParticipants?.(this, update));
+    });
+  }
+
+  async #safeRun(label, task) {
     try {
-      session.sock.end(undefined);
+      await task();
     } catch (err) {
-      console.warn(`[Socket] ${err.message}`);
+      console.error(`[${label} Error]`, err);
     }
   }
 
-  #disconnect(session, error) {
-    if (!this.#active(session)) return;
-    const reason = Number(reasonOf(error)) || 0;
-    console.warn(`[Socket] Desconectado (${reason || 'sin código'}): ${error?.message || 'Sin detalle'}`);
-    this.#dispose(session);
-    this.#scheduleReconnect(reason);
+  #remember(key, message) {
+    this.#msgStore.set(`${key.remoteJid}:${key.id}`, message);
+    if (this.#msgStore.size > MSG_LIMIT) {
+      this.#msgStore.delete(this.#msgStore.keys().next().value);
+    }
   }
 
-  #scheduleReconnect(reason = 0) {
-    if (this.#isClosing || this.#retryTimer || this.#session) return;
-    const terminal = new Map([
-      [DisconnectReason.loggedOut ?? 401, 'Sesión desvinculada. Restablece la sesión para volver a vincular.'],
-      [DisconnectReason.connectionReplaced ?? 440, 'Conexión reemplazada por otra instancia.'],
-      [DisconnectReason.forbidden ?? 403, 'Conexión rechazada por WhatsApp.'],
-      [DisconnectReason.multideviceMismatch ?? 411, 'Sesión multidispositivo incompatible.'],
-      [DisconnectReason.badSession ?? 500, 'Sesión inválida. Revisa las credenciales antes de restablecerla.']
-    ]);
-    if (terminal.has(reason)) {
-      console.error(`[Socket] ${terminal.get(reason)} No se eliminarán credenciales automáticamente.`);
-      return;
+  async #handleDisconnect(lastDisconnect) {
+    if (this.#isClosing) return;
+    const code = lastDisconnect?.error?.output?.statusCode;
+    console.warn(`[Socket] Desconectado (${code}): ${lastDisconnect?.error?.message}`);
+
+    // Normal justo después de vincular: reconectar sin gastar intentos
+    if (code === DisconnectReason.restartRequired) return this.#schedule(1000);
+
+    if (code === DisconnectReason.connectionReplaced || code === DisconnectReason.forbidden) {
+      console.error('Sesión reemplazada o acceso rechazado. No se reintentará.');
+      return this.#destroySocket();
     }
-    const configured = Number(this.#config.connection?.maxRetries ?? 10);
-    const limit = Number.isSafeInteger(configured) && configured >= 0 ? configured : 10;
-    if (this.#retryCount >= limit) {
-      console.error('[Socket] Límite de reconexiones alcanzado. Credenciales conservadas.');
-      return;
+
+    if (this.#retryCount >= (this.#config.connection?.maxRetries ?? 10)) {
+      console.error('Se alcanzó el límite de reconexiones.');
+      return this.#destroySocket();
     }
-    const attempt = ++this.#retryCount;
-    const waitMs = reason === (DisconnectReason.restartRequired ?? 515)
-      ? 1000
-      : Math.min(1000 * 2 ** Math.min(attempt, 10), 30000);
-    console.warn(`[Socket] Reconexión en ${waitMs} ms (${attempt}/${limit})`);
-    this.#retryTimer = setTimeout(() => {
-      this.#retryTimer = null;
-      this.#stats.reconnects++;
-      void this.#connect().catch((err) => {
-        console.error(`[Socket] Error al reconectar: ${err?.message ?? err}`);
-        this.#scheduleReconnect(Number(reasonOf(err)) || 0);
+    this.#retryCount++;
+
+    if (code === DisconnectReason.loggedOut) {
+      console.warn('Sesión cerrada. Limpiando credenciales...');
+      this.#destroySocket();
+      await this.#resetAuth();
+      await this.#ensurePhone();
+    }
+
+    this.#schedule(Math.min(1000 * 2 ** this.#retryCount, 30000));
+  }
+
+  #schedule(waitMs) {
+    if (this.#isClosing) return;
+    clearTimeout(this.#reconnectTimer);
+    this.#stats.reconnects++;
+    console.warn(`🧁 Reconectando en ${waitMs}ms (intento ${this.#retryCount})...`);
+    this.#reconnectTimer = setTimeout(() => {
+      this.#connect().catch((err) => {
+        console.error(`[Reconexión] ${err.message}`);
+        if (this.#retryCount++ < (this.#config.connection?.maxRetries ?? 10)) this.#schedule(10000);
       });
     }, waitMs);
   }
 
-  async send(jid, content, options = {}) {
-    const session = this.#session;
-    if (!session || !this.#active(session) || !this.#ready) {
-      throw new Error('WhatsApp no está conectado');
-    }
-    const result = await session.sock.sendMessage(jid, content, options);
-    this.#stats.messagesOut++;
-    return result;
+  #destroySocket() {
+    const old = this.#sock;
+    if (!old) return;
+    this.#sock = null; // los eventos del socket viejo quedan ignorados
+    try {
+      old.end(undefined);
+    } catch {}
   }
 
-  close() {
-    if (this.#closing) return this.#closing;
+  async send(jid, content, options = {}) {
+    if (!this.#sock) throw new Error('Socket no inicializado');
+    const res = await this.#sock.sendMessage(jid, content, options);
+    if (res?.message) this.#remember(res.key, res.message);
+    this.#stats.messagesOut++;
+    return res;
+  }
+
+  async close() {
+    if (this.#isClosing) return;
     this.#isClosing = true;
-    this.#ready = false;
-    clearTimeout(this.#retryTimer);
-    this.#retryTimer = null;
-    this.#input?.close();
-    if (this.#session) this.#dispose(this.#session);
-    this.#closing = (async () => {
-      await this.#initializing?.catch(() => {});
-      await this.#connecting?.catch(() => {});
-      await this.#writes;
-      await this.#db.close();
-    })();
-    return this.#closing;
+    clearTimeout(this.#reconnectTimer);
+    this.#destroySocket();
+    this.#db.close?.();
   }
 
   get sock() { return this.#sock; }
   get db() { return this.#db; }
-  get ready() { return this.#ready; }
   get stats() {
     return {
       ...this.#stats,
-      uptimeMs: this.#stats.startedAt ? Date.now() - this.#stats.startedAt : 0
+      uptimeMs: this.#stats.startedAt ? Date.now() - this.#stats.startedAt : 0,
     };
   }
 }
@@ -320,21 +253,13 @@ export class WhatsAppBot {
 const bot = new WhatsAppBot({ config, db, handler });
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => {
-    console.log(`[Bot] Cerrando conexión (${signal})`);
-    void bot.close().then(() => process.exit(0)).catch((err) => {
-      console.error(`[Bot] ${err?.message ?? err}`);
-      process.exit(1);
-    });
+  process.once(signal, async () => {
+    console.log(`\nCerrando conexión (${signal})...`);
+    await bot.close();
+    process.exit(0);
   });
 }
 
-try {
-  await bot.init();
-} catch (err) {
-  console.error(`[Bot] Error de inicio: ${err?.message ?? err}`);
-  await bot.close().catch((closeError) => console.error(`[Bot] ${closeError.message}`));
-  process.exitCode = 1;
-}
+await bot.init();
 
 export default bot;
