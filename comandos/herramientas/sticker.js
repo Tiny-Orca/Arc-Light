@@ -1,10 +1,10 @@
-import crypto from 'crypto';
-import fs from 'fs/promises';
-import os from 'os';
-import path from 'path';
-import { spawn } from 'child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
 import webp from 'node-webpmux';
-import { proto } from 'bugleys';
+import { proto, prepareWAMessageMedia } from 'bugleys';
 import config from '../../config.js';
 
 export default {
@@ -19,7 +19,7 @@ export default {
     if (!isImage && !isVideo && !isSticker) {
       return m.reply(`> 🌳 Responde o envía una imagen, video (máx. 15s) o sticker. Usa *${prefix}s -noaudio* para videos sin audio.`);
     }
-    if (isVideo && (target.msg?.seconds || 0) > 15) {
+    if (isVideo && Number(target.msg?.seconds || 0) > 15) {
       return m.reply('> 🌳 El video no debe durar más de *15 segundos*.');
     }
     await m.react('🕓');
@@ -27,19 +27,15 @@ export default {
     const { noAudio, meta } = stk.parseArgs(args);
     try {
       const buffer = await target.download();
-      if (!buffer?.length) {
-        await m.react('❌');
-        return m.reply('> 🌳 No se pudo descargar el archivo multimedia.');
-      }
+      if (!buffer?.length) throw new Error('No se pudo descargar el archivo multimedia.');
       if (isImage) {
         await m.reply({ sticker: await stk.fromImage(buffer, meta) });
       } else if (isSticker) {
         await m.reply({ sticker: await stk.addExif(buffer, meta) });
       } else {
-        const sticker = await stk.fromVideo(buffer, meta);
-        const audio = !noAudio && !target.msg?.gifPlayback ? await stk.extractOpus(buffer) : null;
-        if (audio) await stk.sendAudioSticker(bot.sock, m.chat, audio, sticker);
-        else await m.reply({ sticker });
+        const video = await stk.fromVideo(buffer, meta, !noAudio && !target.msg?.gifPlayback);
+        if (video.audio) await stk.sendAudioSticker(bot.sock, m.chat, video.audio, video.sticker, video.seconds);
+        else await m.reply({ sticker: video.sticker });
       }
       await m.react('✅');
     } catch (err) {
@@ -51,10 +47,10 @@ export default {
 
 class Sticker {
   #maxSec = 15;
-  #rawFields = Symbol.for('arclight.protoRawFields');
-  #encodePatched = Symbol.for('arclight.protoEncodePatched');
-  #exifHeader = Buffer.from([0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
-  #hkdfInfo = { audio: 'WhatsApp Audio Keys', sticker: 'WhatsApp Image Keys' };
+  #maxBytes = 850 * 1024;
+  #rawFields = Symbol.for('arclight.soundStickerPayload');
+  #encodePatched = Symbol.for('arclight.soundStickerEncode');
+  #exifHeader = Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
 
   parseArgs(args = []) {
     const noAudio = args.some(t => t.toLowerCase() === '-noaudio');
@@ -64,27 +60,25 @@ class Sticker {
     return { noAudio, meta: { packname: p, author: a } };
   }
 
-  #tmp(ext) {
-    return path.join(os.tmpdir(), `arc-${crypto.randomBytes(6).toString('hex')}.${ext}`);
-  }
-
-  #ffmpeg(args) {
+  async #run(command, args) {
     return new Promise((resolve, reject) => {
-      const proc = spawn('ffmpeg', args);
-      let err = '';
-      const timer = setTimeout(() => { proc.kill('SIGKILL'); reject(new Error('ffmpeg timeout')); }, 60_000);
-      proc.stderr.on('data', d => { err += d; });
+      const proc = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      const timer = setTimeout(() => proc.kill('SIGKILL'), 60000);
+      proc.stdout.on('data', d => { stdout = (stdout + d).slice(-65536); });
+      proc.stderr.on('data', d => { stderr = (stderr + d).slice(-65536); });
       proc.on('error', e => { clearTimeout(timer); reject(e); });
-      proc.on('close', code => {
+      proc.on('close', (code, signal) => {
         clearTimeout(timer);
-        if (code !== 0) return reject(new Error(err.slice(-250).trim() || `ffmpeg exit ${code}`));
-        resolve();
+        if (code !== 0) return reject(new Error(signal ? `${command} terminó por ${signal}` : stderr.trim().slice(-500) || `${command} terminó con código ${code}`));
+        resolve(stdout);
       });
     });
   }
 
   async addExif(webpBuf, { packname = config.botName, author = config.botName } = {}) {
-    const json = Buffer.from(JSON.stringify({ 'sticker-pack-name': packname, 'sticker-pack-publisher': author, emojis: ['✨'] }), 'utf-8');
+    const json = Buffer.from(JSON.stringify({ 'sticker-pack-name': packname, 'sticker-pack-publisher': author, emojis: ['✨'] }));
     const exif = Buffer.concat([this.#exifHeader, json]);
     exif.writeUIntLE(json.length, 14, 4);
     const img = new webp.Image();
@@ -94,53 +88,72 @@ class Sticker {
   }
 
   async fromImage(buf, meta) {
-    const inp = this.#tmp('bin');
-    const out = this.#tmp('webp');
-    await fs.writeFile(inp, buf);
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'arc-sticker-'));
+    const inp = path.join(dir, 'input');
+    const out = path.join(dir, 'output.webp');
     try {
-      await this.#ffmpeg(['-y', '-v', 'error', '-i', inp, '-frames:v', '1', '-vf', 'format=rgba,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000', '-c:v', 'libwebp', '-quality', '80', out]);
+      await fs.writeFile(inp, buf);
+      await this.#run('ffmpeg', ['-y', '-v', 'error', '-i', inp, '-frames:v', '1', '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,setsar=1', '-c:v', 'libwebp', '-q:v', '80', out]);
       return await this.addExif(await fs.readFile(out), meta);
     } finally {
-      await Promise.all([fs.unlink(inp).catch(() => {}), fs.unlink(out).catch(() => {})]);
+      await fs.rm(dir, { recursive: true, force: true });
     }
   }
 
-  async fromVideo(buf, meta) {
-    const inp = this.#tmp('mp4');
-    const out = this.#tmp('webp');
-    await fs.writeFile(inp, buf);
+  async fromVideo(buf, meta, includeAudio) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'arc-sticker-'));
+    const inp = path.join(dir, 'input');
+    const out = path.join(dir, 'output.webp');
+    const audioPath = path.join(dir, 'audio.ogg');
     try {
-      await this.#ffmpeg(['-y', '-v', 'error', '-i', inp, '-t', String(this.#maxSec), '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,fps=12,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000', '-vcodec', 'libwebp', '-lossless', '0', '-compression_level', '6', '-q:v', '45', '-loop', '0', '-preset', 'default', '-an', '-vsync', '0', out]);
-      return await this.addExif(await fs.readFile(out), meta);
+      await fs.writeFile(inp, buf);
+      const details = JSON.parse(await this.#run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,duration,start_time', '-of', 'json', inp]));
+      const videoStream = details.streams?.find(s => s.codec_type === 'video');
+      if (!videoStream) throw new Error('El archivo no contiene video.');
+      const seconds = Number(videoStream.duration || details.format?.duration);
+      if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('No se pudo determinar la duración del video.');
+      if (seconds > this.#maxSec + 0.1) throw new Error('El video no debe durar más de 15 segundos.');
+      let audio = null;
+      const audioStream = details.streams?.find(s => s.codec_type === 'audio');
+      if (includeAudio && audioStream) {
+        const offset = (Number(audioStream.start_time) || 0) - (Number(videoStream.start_time) || 0);
+        const audioFilter = [
+          `atrim=start=${Math.max(0, -offset)}`,
+          'asetpts=PTS-STARTPTS',
+          `adelay=${Math.max(0, Math.round(offset * 1000))}:all=1`,
+          'aresample=48000',
+          'apad',
+          `atrim=duration=${seconds}`,
+          'asetpts=PTS-STARTPTS',
+        ].join(',');
+        await this.#run('ffmpeg', ['-y', '-v', 'error', '-i', inp, '-t', String(seconds), '-vn', '-map', '0:a:0', '-af', audioFilter, '-c:a', 'libopus', '-b:a', '48k', '-vbr', 'on', '-ac', '1', '-ar', '48000', '-f', 'ogg', audioPath]);
+        audio = await fs.readFile(audioPath);
+        if (!audio.length) throw new Error('No se pudo extraer el audio del video.');
+      }
+      const stages = [[20, 70], [20, 50], [18, 35], [16, 24], [14, 14], [12, 8]];
+      for (const [fps, quality] of stages) {
+        const vf = `setpts=PTS-STARTPTS,fps=${fps}:round=near,hqdn3d=2:2:3:3,scale=512:512:force_original_aspect_ratio=decrease:flags=bicubic,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,setsar=1`;
+        await this.#run('ffmpeg', ['-y', '-v', 'error', '-i', inp, '-t', String(this.#maxSec), '-vf', vf, '-c:v', 'libwebp', '-lossless', '0', '-compression_level', '4', '-q:v', String(quality), '-loop', '0', '-preset', 'picture', '-an', '-vsync', '0', out]);
+        const sticker = await this.addExif(await fs.readFile(out), meta);
+        if (sticker.length <= this.#maxBytes) return { sticker, audio, seconds };
+      }
+      throw new Error('El video es demasiado complejo para crear un sticker dentro del límite de tamaño. Prueba con un video más corto.');
     } finally {
-      await Promise.all([fs.unlink(inp).catch(() => {}), fs.unlink(out).catch(() => {})]);
-    }
-  }
-
-  async extractOpus(buf) {
-    const inp = this.#tmp('mp4');
-    const out = this.#tmp('ogg');
-    await fs.writeFile(inp, buf);
-    try {
-      await this.#ffmpeg(['-y', '-v', 'error', '-i', inp, '-t', String(this.#maxSec), '-vn', '-map', '0:a:0', '-map_metadata', '-1', '-c:a', 'libopus', '-b:a', '64k', '-ar', '48000', '-ac', '1', '-f', 'ogg', out]);
-      const audio = await fs.readFile(out);
-      return audio.length ? audio : null;
-    } catch (err) {
-      if (/matches no streams|does not contain any stream|Output file does not contain/i.test(err.message)) return null;
-      throw err;
-    } finally {
-      await Promise.all([fs.unlink(inp).catch(() => {}), fs.unlink(out).catch(() => {})]);
+      await fs.rm(dir, { recursive: true, force: true });
     }
   }
 
   #patchProto() {
     if (proto.Message.encode[this.#encodePatched]) return;
-    const orig = proto.Message.encode;
-    const sym = this.#rawFields;
-    const patched = function (msg, writer) {
-      const out = orig.call(this, msg, writer);
-      if (msg?.[sym]) for (const [f, b] of msg[sym]) out.uint32(f * 8 + 2).bytes(b);
-      return out;
+    const original = proto.Message.encode;
+    const field = this.#rawFields;
+    const patched = function (message, writer) {
+      const payload = message?.[field];
+      if (!payload) return original.call(this, message, writer);
+      const copy = { ...message };
+      delete copy.stickerMessage;
+      const result = original.call(this, copy, writer);
+      return result.uint32(134 * 8 + 2).bytes(payload);
     };
     patched[this.#encodePatched] = true;
     proto.Message.encode = patched;
@@ -157,52 +170,25 @@ class Sticker {
     return Buffer.concat([this.#varint(field * 8 + 2), this.#varint(body.length), body]);
   }
 
-  #domainInfo(key) {
-    return this.#ld(74, Buffer.concat([Buffer.from([0x08, 0x01]), this.#ld(2, key)]));
-  }
-
-  async #upload(sock, plain, kind) {
-    const mediaKey = crypto.randomBytes(32);
-    const keys = Buffer.from(crypto.hkdfSync('sha256', mediaKey, Buffer.alloc(32), this.#hkdfInfo[kind], 112));
-    const iv = keys.subarray(0, 16);
-    const cipher = crypto.createCipheriv('aes-256-cbc', keys.subarray(16, 48), iv);
-    const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
-    const mac = crypto.createHmac('sha256', keys.subarray(48, 80)).update(iv).update(enc).digest().subarray(0, 10);
-    const file = Buffer.concat([enc, mac]);
-    const fileEncSha256 = crypto.createHash('sha256').update(file).digest();
-    const tmp = this.#tmp('enc');
-    await fs.writeFile(tmp, file);
-    try {
-      const res = await sock.waUploadToServer(tmp, { fileEncSha256B64: fileEncSha256.toString('base64'), mediaType: kind });
-      if (!res?.directPath) throw new Error(`Error al subir ${kind}`);
-      return {
-        url: res.mediaUrl || `https://mmg.whatsapp.net${res.directPath}`,
-        directPath: res.directPath,
-        mediaKey,
-        fileEncSha256,
-        fileSha256: crypto.createHash('sha256').update(plain).digest(),
-        fileLength: plain.length,
-        mediaKeyTimestamp: Math.floor(Date.now() / 1000),
-      };
-    } finally {
-      fs.unlink(tmp).catch(() => {});
-    }
-  }
-
-  async sendAudioSticker(sock, jid, audio, sticker) {
+  async sendAudioSticker(sock, jid, audio, sticker, seconds) {
+    if (!sock?.waUploadToServer || !sock?.relayMessage) throw new Error('La conexión del bot no permite enviar stickers con audio.');
+    const [audioMedia, stickerMedia] = await Promise.all([
+      prepareWAMessageMedia({ audio, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { upload: sock.waUploadToServer }),
+      prepareWAMessageMedia({ sticker, isAnimated: true }, { upload: sock.waUploadToServer }),
+    ]);
+    const audioMessage = audioMedia.audioMessage;
+    const stickerMessage = stickerMedia.stickerMessage;
+    if (!audioMessage || !stickerMessage) throw new Error('No se pudo preparar el sticker con audio.');
+    audioMessage.seconds = Math.max(1, Math.ceil(seconds));
+    audioMessage.ptt = true;
+    audioMessage.mimetype = 'audio/ogg; codecs=opus';
+    stickerMessage.isAnimated = true;
+    const audioBytes = Buffer.from(proto.Message.AudioMessage.encode(audioMessage).finish());
+    const stickerBytes = Buffer.from(proto.Message.StickerMessage.encode(stickerMessage).finish());
+    const body = Buffer.concat([stickerBytes, this.#ld(26, audioBytes)]);
+    const message = { stickerMessage, messageContextInfo: { messageSecret: crypto.randomBytes(32) } };
+    message[this.#rawFields] = this.#ld(1, this.#ld(26, body));
     this.#patchProto();
-    const [a, s] = await Promise.all([this.#upload(sock, audio, 'audio'), this.#upload(sock, sticker, 'sticker')]);
-    const audioBytes = Buffer.concat([
-      Buffer.from(proto.Message.AudioMessage.encode(proto.Message.AudioMessage.create({ ...a, mimetype: 'audio/ogg; codecs=opus' })).finish()),
-      this.#ld(17, this.#domainInfo(a.mediaKey)),
-    ]);
-    const stickerBytes = Buffer.concat([
-      Buffer.from(proto.Message.StickerMessage.encode(proto.Message.StickerMessage.create({ ...s, mimetype: 'image/webp', width: 512, height: 512, isAnimated: true, stickerSentTs: Date.now() })).finish()),
-      this.#ld(17, Buffer.concat([this.#domainInfo(s.mediaKey), this.#ld(82, this.#varint(13001))])),
-    ]);
-    const message = proto.Message.create({ messageContextInfo: { messageSecret: crypto.randomBytes(32) } });
-    message[this.#rawFields] = [[134, this.#ld(1, this.#ld(26, Buffer.concat([stickerBytes, this.#ld(26, audioBytes)])))]];
-    const messageId = `ARC_${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`;
-    await sock.relayMessage(jid, message, { messageId });
+    await sock.relayMessage(jid, message, {});
   }
 }
