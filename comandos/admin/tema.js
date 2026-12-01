@@ -46,18 +46,23 @@ export default {
     const url = /^https?:\/\/\S+$/i.test(q) ? q : null;
 
     try {
-      const meta = await client.groupMetadata(chat);
+      let meta = await theme.getMetadata(chat);
       const me = client.authState?.creds?.me || client.user || {};
       const senderIds = [m.sender, m.key?.participant, m.key?.participantAlt];
-      const botIds = [me.id, me.lid, me.phoneNumber, client.user?.id, client.user?.lid];
+      const botIds = [me.id, me.lid, me.phoneNumber, client.user?.id, client.user?.lid, client.user?.phoneNumber];
 
-      if (!theme.isAdmin(meta, senderIds) && isOwner !== true) {
-        return m.reply('> 🌳 Solo los administradores del grupo o el propietario del bot pueden cambiar el tema.');
-      }
+      const checkPermissions = async metadata => {
+        if (isOwner !== true && !(await theme.isAdmin(metadata, senderIds))) {
+          return '> 🌳 Solo los administradores del grupo o el propietario del bot pueden cambiar el tema.';
+        }
+        if (metadata.restrict && !(await theme.isAdmin(metadata, botIds))) {
+          return '> 🌳 El bot debe ser administrador para modificar la configuración de este grupo.';
+        }
+        return null;
+      };
 
-      if (meta.restrict && !theme.isAdmin(meta, botIds)) {
-        return m.reply('> 🌳 El bot debe ser administrador para modificar la configuración de este grupo.');
-      }
+      const denied = await checkPermissions(meta);
+      if (denied) return m.reply(denied);
 
       if (!q && !target) {
         return m.reply(`🍙 *Tema del grupo*\n\n\`Color HEX:\` ${prefix}tema #ff69b4\n\`Color rápido:\` ${prefix}tema rosa\n\`Colores:\` rosa, azul, morado, negro, verde, rojo, amarillo, naranja y blanco.\n\`Imagen:\` Responde a una foto o documento de imagen con ${prefix}tema.\n\`Enlace:\` ${prefix}tema https://ejemplo.com/fondo.jpg\n\`Restablecer:\` ${prefix}tema reset`);
@@ -87,8 +92,15 @@ export default {
         const uploaded = await theme.upload(image);
         payload.customImage = { ...uploaded, dimLevel: 0 };
         label = target ? 'Fondo personalizado' : 'Fondo desde URL';
+        meta = await theme.getMetadata(chat);
+        const deniedAfterUpload = await checkPermissions(meta);
+        if (deniedAfterUpload) {
+          await theme.react(m, '❌');
+          return m.reply(deniedAfterUpload);
+        }
       }
 
+      payload.settingTimestampMs = Date.now();
       await theme.send(chat, meta, me, payload);
       await theme.react(m, '✅');
       return m.reply(`🍙 *Tema del grupo enviado*\n\`Tema:\` ${label}`);
@@ -119,16 +131,55 @@ class GroupTheme {
     ]) this.#blocked.addSubnet(network, prefix, 'ipv4');
   }
 
-  #jid(value) {
-    return String(value || '').replace(/:\d+(?=@)/, '').replace(/@c\.us$/, '@s.whatsapp.net');
+  async getMetadata(chat) {
+    const sock = this.#sock;
+    let meta;
+    if (typeof sock.query === 'function' && typeof bugleys.extractGroupMetadata === 'function') {
+      const result = await sock.query({
+        tag: 'iq',
+        attrs: { type: 'get', xmlns: 'w:g2', to: chat },
+        content: [{ tag: 'query', attrs: { request: 'interactive' } }]
+      });
+      meta = await bugleys.extractGroupMetadata(result);
+    } else if (typeof sock.groupMetadata === 'function') {
+      meta = await sock.groupMetadata(chat);
+    } else {
+      throw new Error('La conexión no permite consultar los metadatos del grupo.');
+    }
+    if (!Array.isArray(meta?.participants) || !meta.participants.length || (meta.id && meta.id !== chat)) {
+      throw new Error('No se pudieron verificar los participantes del grupo.');
+    }
+    return meta;
   }
 
-  isAdmin(meta, ids) {
+  #jid(value) {
+    if (typeof value !== 'string') return '';
+    const jid = value.trim().replace(/:\d+(?=@)/, '').replace(/@c\.us$/, '@s.whatsapp.net');
+    return /^\d+@(?:s\.whatsapp\.net|lid)$/.test(jid) ? jid : '';
+  }
+
+  async isAdmin(meta, ids) {
     const normalized = new Set(ids.map(id => this.#jid(id)).filter(Boolean));
-    return Boolean(meta.participants?.some(p =>
-      ['admin', 'superadmin'].includes(p.admin) &&
-      [p.id, p.lid, p.phoneNumber].some(id => normalized.has(this.#jid(id)))
+    if (!normalized.size) return false;
+
+    const admins = meta.participants.filter(p => p && (
+      p.admin === 'admin' || p.admin === 'superadmin' ||
+      (p.admin === undefined && (p.isAdmin === true || p.isSuperAdmin === true))
     ));
+    const matches = () => admins.some(p => [p.id, p.jid, p.lid, p.phoneNumber, p.pn].some(id => normalized.has(this.#jid(id))));
+    if (matches()) return true;
+
+    const mapping = this.#sock.signalRepository?.lidMapping;
+    for (const jid of [...normalized]) {
+      try {
+        const alternate = jid.endsWith('@lid')
+          ? await mapping?.getPNForLID?.(jid)
+          : await mapping?.getLIDForPN?.(jid);
+        const resolved = this.#jid(alternate);
+        if (resolved) normalized.add(resolved);
+      } catch {}
+    }
+    return matches();
   }
 
   async react(m, emoji) {
