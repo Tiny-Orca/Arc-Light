@@ -4,7 +4,7 @@ import makeWASocket, {
   fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   useMultiFileAuthState,
-} from 'baileys';
+} from 'bugleys';
 import pino from 'pino';
 import readline from 'readline/promises';
 import { rm } from 'fs/promises';
