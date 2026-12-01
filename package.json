@@ -10,6 +10,7 @@
     "bugleys": "github:naut21/Baileys",
     "node-webpmux": "^3.2.0",
     "pino": "^9.6.0",
-    "qrcode-terminal": "^0.12.0"
+    "qrcode-terminal": "^0.12.0",
+    "sharp": "0.35.6"
   }
 }
