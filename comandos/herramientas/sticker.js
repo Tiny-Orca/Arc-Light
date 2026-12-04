@@ -99,13 +99,25 @@ class Sticker {
     }
   }
 
+  async #normalize(input, output) {
+    await this.#run('ffmpeg', [
+      '-y', '-v', 'error', '-i', input,
+      '-map', '0:v:0', '-map', '0:a:0?', '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn',
+      '-vf', 'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
+      '-af', 'aresample=48000:async=1:first_pts=0,alimiter=limit=0.9:level=false', '-c:a', 'aac', '-b:a', '128k', '-ac', '2',
+      '-t', String(this.#maxSec + 1), '-movflags', '+faststart', '-f', 'mp4', output,
+    ]);
+  }
+
   async fromVideo(buf, meta, includeAudio) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'arc-sticker-'));
-    const inp = path.join(dir, 'input');
+    const raw = path.join(dir, 'raw');
+    const inp = path.join(dir, 'clean.mp4');
     const out = path.join(dir, 'output.webp');
     const audioPath = path.join(dir, 'audio.ogg');
     try {
-      await fs.writeFile(inp, buf);
+      await fs.writeFile(raw, buf);
+      await this.#normalize(raw, inp);
       const details = JSON.parse(await this.#run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,duration,start_time', '-of', 'json', inp]));
       const videoStream = details.streams?.find(s => s.codec_type === 'video');
       if (!videoStream) throw new Error('El archivo no contiene video.');
