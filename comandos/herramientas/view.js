@@ -413,6 +413,37 @@ async function decryptMediaBuffer(mediaObj, msgType, msgKey, client) {
 	}
 }
 
+function jidVariants(jid) {
+	if (!jid || typeof jid !== 'string') return []
+	const [user, server] = jid.split('@')
+	if (!server) return [jid]
+	if (server === 'g.us' || server === 'broadcast' || server === 'newsletter') return [jid]
+	const num = user.split(':')[0]
+	return [...new Set([jid, `${num}@s.whatsapp.net`, `${num}@lid`])]
+}
+
+function searchExternalStores(stanzaId, jids) {
+	const results = []
+	const push = item => {
+		if (item) results.push(item)
+	}
+
+	for (const jid of jids) {
+		try {
+			push(global.store?.loadMessage?.(jid, stanzaId))
+		} catch {}
+		try {
+			push(global.crmstore?.loadMessage?.(stanzaId, jid))
+		} catch {}
+	}
+
+	try {
+		push(global.crmstore?.loadMessageById?.(stanzaId))
+	} catch {}
+
+	return results
+}
+
 function collectCandidateSources(m, ctx, stanzaId) {
 	const sources = []
 	const seen = new Set()
@@ -439,6 +470,11 @@ function collectCandidateSources(m, ctx, stanzaId) {
 	if (stanzaId) {
 		const memCached = rvoStore.get(stanzaId)
 		if (memCached) pushSource('RawUpsertStore', memCached.message, memCached.key)
+
+		const chatJids = [...new Set([m.chat, m?.quoted?.chat, ctx?.participant, m.sender, m?.quoted?.sender].flatMap(jidVariants))]
+		for (const ext of searchExternalStores(stanzaId, chatJids)) {
+			pushSource('ExternalStore', ext, ext.key)
+		}
 	}
 
 	const quotePreviews = [ctx?.quotedMessage].filter(Boolean)
@@ -480,7 +516,7 @@ function collectCandidateSources(m, ctx, stanzaId) {
 
 export default {
 	name: 'view',
-	aliases: ['vv', 'vo', 'rvo', 'rvo2', 'readviewonce', 'verunavez', 'ver', 'view'],
+	aliases: ['vv', 'vo', 'rvo', 'rvo2', 'readviewonce', 'verunavez'],
 	category: 'herramientas',
 	description: 'Muestra un mensaje de ver una vez (responde al mensaje).',
 
