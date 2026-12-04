@@ -19,14 +19,19 @@ class LiveSteps {
     this.lastEditAt = 0;
   }
 
-  async update(id, header, body, title = header, inProgress = true) {
+  async update(id, header, body, title = header, inProgress = true, { force = false, next = null } = {}) {
     const entry = { id, header, body };
     const index = this.entries.findIndex(x => x.id === id);
     if (index < 0) this.entries.push(entry);
     else this.entries[index] = entry;
+    if (next) {
+      const i = this.entries.findIndex(x => x.id === next.id);
+      if (i < 0) this.entries.push(next);
+      else this.entries[i] = next;
+    }
     if (this.disabled) return;
     // Agrupar estados cercanos; el estado final nunca se omite.
-    if (this.sent && inProgress && Date.now() - this.lastEditAt < 3000) return;
+    if (this.sent && inProgress && !force && Date.now() - this.lastEditAt < 3000) return;
 
     const data = Buffer.from(JSON.stringify({
       __typename: 'GenAIUnifiedResponse',
@@ -127,32 +132,36 @@ export default {
       const id = yt.extractId(text);
       await progress.update('search', id ? 'Resolviendo enlace' : 'Buscando video', id ? 'Consultando información del enlace de YouTube.' : `Búsqueda: ${text}`, 'Buscando video…');
       const info = id ? await yt.getInfo(id) : await yt.search(text);
-      await progress.update('search', 'Video localizado', info.title, 'Información encontrada');
-      await progress.update('info', 'Información del video', `${info.author || 'Desconocido'} · ${info.duration || 'N/A'} · ${info.views || 'N/A'} vistas`, 'Preparando video…');
+      // Publicar el éxito de la búsqueda inmediatamente, incluso si tardó menos de 3 segundos.
+      // El siguiente paso queda activo en el mismo mensaje; la búsqueda queda completada.
+      await progress.update('search', 'Video encontrado correctamente', `${info.title}\n${info.author || 'Desconocido'} · ${info.duration || 'N/A'}`, 'Video encontrado · Preparando MP4…', true, {
+        force: true,
+        next: { id: 'api', header: 'Preparando MP4', body: 'Solicitando archivo al servidor.' },
+      });
       const pub = info.published ? `\n\`Publicado:\` ${info.published}` : '';
-      const caption = `${personality.emoji('🍙')} Título: *${info.title}*\n\`Canal:\` ${info.author}\n\`Duración:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
-      try {
-        await m.reply({ image: { url: info.thumbnail }, caption });
-      } catch (error) {
-        console.warn('[play2] Vista previa no disponible:', error.message);
-        await m.reply(caption);
-      }
+      const caption = `${personality.emoji('🍙')} Título: *${info.title}*\n\`Canal:\` ${info.author || 'Desconocido'}\n\`Duración:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
       const { buffer, filename, quality } = await yt.download(info.url, async event => {
         if (event.type === 'request') {
+          // La solicitud ya aparece en el estado de búsqueda exitosa; no emitir un mensaje redundante.
           await progress.update('api', 'Preparando MP4', `Solicitando ${event.quality} al servidor.`, 'Preparando MP4…');
         } else if (event.type === 'ready') {
-          await progress.update('api', 'MP4 disponible', `Calidad: ${event.quality}.`, 'Iniciando descarga…');
+          await progress.update('api', 'MP4 disponible', `Calidad: ${event.quality}.`, 'Iniciando descarga…', true, {
+            next: { id: 'download', header: 'Descargando archivo', body: 'Esperando datos del servidor.' },
+          });
         } else if (event.type === 'progress') {
           const amount = event.total ? `${mb(event.received)} de ${mb(event.total)}` : `${mb(event.received)} recibidos`;
           const percent = event.total ? Math.min(99, Math.floor(event.received / event.total * 100)) : null;
           const title = percent === null ? `Descargando · ${mb(event.received)}` : `Descargando video · ${percent}%`;
           await progress.update('download', 'Descargando archivo', `${amount}${event.speed ? ` · ${mb(event.speed)}/s` : ''}`, title);
         } else if (event.type === 'done') {
-          await progress.update('download', 'Descarga completada', `${mb(event.received)} · 100%`, 'Descarga completada');
+          // Guardar el resultado y pasar al envío en una sola actualización.
+          await progress.update('download', 'Descarga completada', `${mb(event.received)} · 100%`, 'Enviando video a WhatsApp…', true, {
+            next: { id: 'send', header: 'Enviando video', body: 'MP4 listo para enviar.' },
+          });
         }
       });
       await progress.update('send', 'Enviando video', `MP4 · ${quality} · ${mb(buffer.length)}`, 'Enviando video a WhatsApp…');
-      await m.reply({ video: buffer, mimetype: 'video/mp4', fileName: filename, caption: `\`Descargado en ${quality}\`` });
+      await m.reply({ video: buffer, mimetype: 'video/mp4', fileName: filename, caption: `${caption}\n\n\`Descargado en ${quality}\`` });
       await progress.update('send', 'Video enviado', `Proceso finalizado en ${((Date.now() - started) / 1000).toFixed(1)} s.`, 'Video enviado correctamente', false);
       await m.react('✅');
     } catch (err) {
@@ -207,12 +216,6 @@ class YtVideo {
     return m ? this.#fmtDate.format(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))) : (v || null);
   }
 
-  async #thumb(id) {
-    const max = `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
-    try { if ((await fetch(max, { method: 'HEAD', signal: AbortSignal.timeout(8000) })).ok) return max; } catch {}
-    return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
-  }
-
   async search(query) {
     const res = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=es`, { headers: this.#hdr, signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`YouTube respondió ${res.status}`);
@@ -228,7 +231,6 @@ class YtVideo {
         duration: v.lengthText?.simpleText || 'En vivo',
         views: this.#views(v.shortViewCountText?.simpleText || v.viewCountText?.simpleText),
         published: this.#date(v.publishedTimeText?.simpleText),
-        thumbnail: await this.#thumb(v.videoId),
       };
     }
     throw new Error('No se encontraron resultados.');
@@ -266,7 +268,6 @@ class YtVideo {
       info.title = o.title || 'Sin título';
       info.author = info.author || o.author_name || 'Desconocido';
     }
-    info.thumbnail = await this.#thumb(id);
     return info;
   }
 
