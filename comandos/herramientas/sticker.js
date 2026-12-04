@@ -34,7 +34,7 @@ export default {
         await m.reply({ sticker: await stk.addExif(buffer, meta) });
       } else {
         const video = await stk.fromVideo(buffer, meta, !noAudio && !target.msg?.gifPlayback);
-        if (video.audio) await stk.sendAudioSticker(bot.sock, m.chat, video.audio, video.sticker, video.seconds);
+        if (video.audio) await stk.sendAudioSticker(bot.sock, m.chat, video.audio, video.sticker);
         else await m.reply({ sticker: video.sticker });
       }
       await m.react('✅');
@@ -127,7 +127,7 @@ class Sticker {
           `atrim=duration=${seconds}`,
           'asetpts=PTS-STARTPTS',
         ].join(',');
-        await this.#run('ffmpeg', ['-y', '-v', 'error', '-i', inp, '-t', String(seconds), '-vn', '-map', '0:a:0', '-af', audioFilter, '-c:a', 'libopus', '-b:a', '48k', '-vbr', 'on', '-ac', '1', '-ar', '48000', '-f', 'ogg', audioPath]);
+        await this.#run('ffmpeg', ['-y', '-v', 'error', '-i', inp, '-t', String(seconds), '-vn', '-map', '0:a:0', '-map_metadata', '-1', '-af', audioFilter, '-c:a', 'libopus', '-b:a', '64k', '-ac', '1', '-ar', '48000', '-f', 'ogg', audioPath]);
         audio = await fs.readFile(audioPath);
         if (!audio.length) throw new Error('No se pudo extraer el audio del video.');
       }
@@ -149,12 +149,10 @@ class Sticker {
     const original = proto.Message.encode;
     const field = this.#rawFields;
     const patched = function (message, writer) {
+      const out = original.call(this, message, writer);
       const payload = message?.[field];
-      if (!payload) return original.call(this, message, writer);
-      const copy = { ...message };
-      delete copy.stickerMessage;
-      const result = original.call(this, copy, writer);
-      return result.uint32(134 * 8 + 2).bytes(payload);
+      if (payload) out.uint32(134 * 8 + 2).bytes(payload);
+      return out;
     };
     patched[this.#encodePatched] = true;
     proto.Message.encode = patched;
@@ -171,24 +169,50 @@ class Sticker {
     return Buffer.concat([this.#varint(field * 8 + 2), this.#varint(body.length), body]);
   }
 
-  async sendAudioSticker(sock, jid, audio, sticker, seconds) {
+  #mediaDomain(mediaKey) {
+    return this.#ld(74, Buffer.concat([Buffer.from([0x08, 0x01]), this.#ld(2, Buffer.from(mediaKey))]));
+  }
+
+  #mediaFields(msg) {
+    const { url, directPath, mediaKey, fileSha256, fileEncSha256, fileLength, mediaKeyTimestamp } = msg;
+    return { url, directPath, mediaKey, fileSha256, fileEncSha256, fileLength, mediaKeyTimestamp };
+  }
+
+  async sendAudioSticker(sock, jid, audio, sticker) {
     if (!sock?.waUploadToServer || !sock?.relayMessage) throw new Error('La conexión del bot no permite enviar stickers con audio.');
+    const upload = { upload: sock.waUploadToServer };
+    const mimetype = 'audio/ogg; codecs=opus';
     const [audioMedia, stickerMedia] = await Promise.all([
-      prepareWAMessageMedia({ audio, mimetype: 'audio/ogg; codecs=opus', ptt: true }, { upload: sock.waUploadToServer }),
-      prepareWAMessageMedia({ sticker, isAnimated: true }, { upload: sock.waUploadToServer }),
+      prepareWAMessageMedia({ audio, mimetype }, upload),
+      prepareWAMessageMedia({ sticker, isAnimated: true }, upload),
     ]);
-    const audioMessage = audioMedia.audioMessage;
-    const stickerMessage = stickerMedia.stickerMessage;
-    if (!audioMessage || !stickerMessage) throw new Error('No se pudo preparar el sticker con audio.');
-    audioMessage.seconds = Math.max(1, Math.ceil(seconds));
-    audioMessage.ptt = true;
-    audioMessage.mimetype = 'audio/ogg; codecs=opus';
-    stickerMessage.isAnimated = true;
-    const audioBytes = Buffer.from(proto.Message.AudioMessage.encode(audioMessage).finish());
-    const stickerBytes = Buffer.from(proto.Message.StickerMessage.encode(stickerMessage).finish());
-    const body = Buffer.concat([stickerBytes, this.#ld(26, audioBytes)]);
-    const message = { stickerMessage, messageContextInfo: { messageSecret: crypto.randomBytes(32) } };
-    message[this.#rawFields] = this.#ld(1, this.#ld(26, body));
+    const a = audioMedia.audioMessage;
+    const s = stickerMedia.stickerMessage;
+    if (!a || !s) throw new Error('No se pudo preparar el sticker con audio.');
+
+    const audioBytes = Buffer.concat([
+      Buffer.from(proto.Message.AudioMessage.encode(
+        proto.Message.AudioMessage.create({ ...this.#mediaFields(a), mimetype })
+      ).finish()),
+      this.#ld(17, this.#mediaDomain(a.mediaKey)),
+    ]);
+
+    const stickerBytes = Buffer.concat([
+      Buffer.from(proto.Message.StickerMessage.encode(
+        proto.Message.StickerMessage.create({
+          ...this.#mediaFields(s),
+          mimetype: 'image/webp',
+          width: 512,
+          height: 512,
+          isAnimated: true,
+          stickerSentTs: Date.now(),
+        })
+      ).finish()),
+      this.#ld(17, Buffer.concat([this.#mediaDomain(s.mediaKey), this.#ld(82, this.#varint(13001))])),
+    ]);
+
+    const message = proto.Message.create({ messageContextInfo: { messageSecret: crypto.randomBytes(32) } });
+    message[this.#rawFields] = this.#ld(1, this.#ld(26, Buffer.concat([stickerBytes, this.#ld(26, audioBytes)])));
     this.#patchProto();
     await sock.relayMessage(jid, message, {});
   }
