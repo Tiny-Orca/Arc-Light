@@ -1,70 +1,77 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
-const SIZE = 300;
+const CANVAS_SIZE = 300;
 const PADDING = 12;
-const FONT = 'Arial Narrow, Liberation Sans Narrow, Sans Bold';
 const REF = 100;
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fontfile = [
+  path.join(here, '..', '..', 'libreria', 'ArialNarrow.ttf'),
+  path.join(process.cwd(), 'libreria', 'ArialNarrow.ttf'),
+].find(p => p && fs.existsSync(p));
+const names = fontfile ? ['Arial Narrow', 'ArialNarrow', 'Liberation Sans Narrow'] : ['Arial', 'Liberation Sans'];
+const family = names.map(n => `'${n}'`).join(', ');
 
 const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const word = (text, size) => sharp({
-  text: { text: escape(text), font: `${FONT} ${size}`, rgba: true, dpi: 72 },
-}).png().toBuffer({ resolveWithObject: true });
+const probe = (text, size) => sharp({
+  text: { text: escape(text), font: `${names.join(', ')} Bold ${size}`, ...(fontfile && { fontfile }), rgba: true, dpi: 72 },
+}).png().toBuffer({ resolveWithObject: true }).then(r => r.info.width);
 
-async function measure(words) {
-  const sizes = new Map();
-  for (const w of new Set(words)) {
-    const { info } = await word(w, REF);
-    sizes.set(w, { width: info.width / REF, height: info.height / REF });
-  }
-  return sizes;
+async function advances(words) {
+  const base = await probe('II', REF);
+  const space = (await probe('I I', REF) - base) / REF;
+  const widths = new Map();
+  for (const w of new Set(words)) widths.set(w, (await probe(`I${w}I`, REF) - base) / REF);
+  return { widths, space };
 }
 
-function layout(words, sizes) {
-  const maxWidth = SIZE - PADDING * 2;
-  const space = 0.22;
-  for (let fs = 200; fs >= 12; fs -= 4) {
-    const w = t => sizes.get(t).width * fs;
-    const lines = [];
-    let line = [words[0]];
-    for (const t of words.slice(1)) {
-      const width = line.reduce((a, x) => a + w(x), 0) + space * fs * line.length + w(t);
-      if (width < maxWidth) line.push(t);
-      else { lines.push(line); line = [t]; }
+function arrange(words, widths, space) {
+  const maxWidth = CANVAS_SIZE - PADDING * 2;
+  let fontSize = 200;
+  let lines = [];
+  let lineHeight = 0;
+  while (fontSize > 10) {
+    const lineWidth = parts => parts.reduce((a, w) => a + widths.get(w) * fontSize, 0) + (parts.length - 1) * space * fontSize;
+    lines = [];
+    let current = [words[0]];
+    for (let i = 1; i < words.length; i++) {
+      if (lineWidth([...current, words[i]]) < maxWidth) current.push(words[i]);
+      else { lines.push(current); current = [words[i]]; }
     }
-    lines.push(line);
-    const lh = fs * 0.95;
-    const widest = Math.max(...lines.map(l => l.reduce((a, x) => a + w(x), 0)));
-    if (lines.length * lh < SIZE - PADDING * 2 && widest < maxWidth) return { fs, lines, lh };
+    lines.push(current);
+    lineHeight = fontSize * 0.95;
+    const widest = Math.max(...lines.map(lineWidth));
+    if (lines.length * lineHeight < CANVAS_SIZE - PADDING * 2 && widest < maxWidth) break;
+    fontSize -= 4;
   }
-  const fs = 12;
-  return { fs, lines: [words], lh: fs * 0.95 };
+  return { fontSize, lines, lineHeight };
 }
 
 async function renderBrat(text) {
   const words = text.split(/\s+/).filter(Boolean);
-  const sizes = await measure(words);
-  const { fs, lines, lh } = layout(words, sizes);
-  const maxWidth = SIZE - PADDING * 2;
-  const top = (SIZE - lines.length * lh) / 2;
-  const layers = [];
-  for (const [row, line] of lines.entries()) {
-    const widths = line.map(t => sizes.get(t).width * fs);
-    const gap = line.length > 1 ? (maxWidth - widths.reduce((a, b) => a + b, 0)) / (line.length - 1) : 0;
+  const { widths, space } = await advances(words);
+  const { fontSize, lines, lineHeight } = arrange(words, widths, space);
+  const maxWidth = CANVAS_SIZE - PADDING * 2;
+  let y = (CANVAS_SIZE - lines.length * lineHeight) / 2 + fontSize * 0.75;
+  const nodes = [];
+  for (const line of lines) {
+    const w = line.map(t => widths.get(t) * fontSize);
+    const gap = line.length > 1 ? (maxWidth - w.reduce((a, b) => a + b, 0)) / (line.length - 1) : 0;
     let x = PADDING;
     for (const [i, t] of line.entries()) {
-      const { data, info } = await word(t, fs);
-      layers.push({
-        input: data,
-        left: Math.max(0, Math.round(x)),
-        top: Math.max(0, Math.round(top + row * lh - (info.height - lh) / 2)),
-      });
-      x += widths[i] + gap;
+      nodes.push(`<text x="${x.toFixed(2)}" y="${y.toFixed(2)}">${escape(t)}</text>`);
+      x += w[i] + gap;
     }
+    y += lineHeight;
   }
-  const page = await sharp({ create: { width: SIZE, height: SIZE, channels: 3, background: '#ffffff' } })
-    .composite(layers).png().toBuffer();
-  return sharp(page).blur(1.6).jpeg({ quality: 10, chromaSubsampling: '4:2:0' }).toBuffer();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${CANVAS_SIZE}" height="${CANVAS_SIZE}">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g fill="#000000" font-family="${family}" font-weight="bold" font-size="${fontSize}">${nodes.join('')}</g></svg>`;
+  return sharp(Buffer.from(svg), { density: 72 }).blur(2).jpeg({ quality: 10, chromaSubsampling: '4:2:0' }).toBuffer();
 }
 
 export default {
@@ -93,4 +100,3 @@ export default {
     }
   },
 };
-  
