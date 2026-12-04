@@ -11,9 +11,12 @@ class LiveSteps {
   constructor(sock, chat) {
     this.sock = sock;
     this.chat = chat;
-    this.messageId = null;
+    this.responseId = `play2-${randomUUID()}`;
+    this.messageId = `3EB0${randomBytes(9).toString('hex').toUpperCase()}`;
     this.entries = [];
-    this.lastPayload = null;
+    this.sent = false;
+    this.disabled = false;
+    this.lastEditAt = 0;
   }
 
   async update(id, header, body, title = header, inProgress = true) {
@@ -21,12 +24,13 @@ class LiveSteps {
     const index = this.entries.findIndex(x => x.id === id);
     if (index < 0) this.entries.push(entry);
     else this.entries[index] = entry;
-    const signature = JSON.stringify([this.entries, title, inProgress]);
-    if (signature === this.lastPayload) return;
-    const nextId = `3EB0${randomBytes(9).toString('hex').toUpperCase()}`;
+    if (this.disabled) return;
+    // Agrupar estados cercanos; el estado final nunca se omite.
+    if (this.sent && inProgress && Date.now() - this.lastEditAt < 3000) return;
+
     const data = Buffer.from(JSON.stringify({
       __typename: 'GenAIUnifiedResponse',
-      response_id: `play2-${randomUUID()}`,
+      response_id: this.responseId,
       sections: [
         section({ __typename: 'GenAIMarkdownTextUXPrimitive', text: '' }),
         section({
@@ -52,42 +56,59 @@ class LiveSteps {
       }],
     }));
 
-    const message = {
-      botForwardedMessage: {
-        message: {
-          richResponseMessage: {
-            messageType: 1,
-            unifiedResponse: { data },
-            contextInfo: {
-              forwardingScore: 3, isForwarded: true,
-              forwardedAiBotMessageInfo: { botJid: '259786046210223@bot' },
-              forwardOrigin: 4,
-              botMessageSharingInfo: { botEntryPointOrigin: 1, forwardScore: 4 },
-            },
+    // El contenido interno conserva exactamente la variante 1.
+    const content = {
+      richResponseMessage: {
+        messageType: 1,
+        unifiedResponse: { data },
+        contextInfo: {
+          forwardingScore: 3, isForwarded: true,
+          forwardedAiBotMessageInfo: { botJid: '259786046210223@bot' },
+          forwardOrigin: 4,
+          botMessageSharingInfo: { botEntryPointOrigin: 1, forwardScore: 4 },
+        },
+      },
+      messageContextInfo: {
+        botMetadata: {
+          progressIndicatorMetadata: {
+            progressDescription: title,
+            stepsMetadata: this.entries.map(({ header, body }, index) => ({
+              statusTitle: header,
+              statusBody: body,
+              status: inProgress && index === this.entries.length - 1 ? 2 : 3,
+            })),
           },
         },
       },
     };
 
-    const previousId = this.messageId;
     try {
-      await this.sock.relayMessage(this.chat, message, { messageId: nextId });
-      this.messageId = nextId;
-      this.lastPayload = signature;
-      console.info('[play2] Steps publicado:', title, nextId);
-    } catch (error) {
-      console.warn('[play2] No se pudo publicar Steps:', error.message);
-      return; 
-    }
-
-     if (previousId) {
-      try {
-        await this.sock.sendMessage(this.chat, {
-          delete: { remoteJid: this.chat, fromMe: true, id: previousId },
-        });
-      } catch (error) {
-        console.warn('[play2] No se pudo retirar Steps anterior:', error.message);
+      if (!this.sent) {
+        await this.sock.relayMessage(this.chat, {
+          botForwardedMessage: { message: content },
+        }, { messageId: this.messageId });
+        this.sent = true;
+      } else {
+        // El wrapper externo es el mismo tipo de mensaje que el original.
+        // La clave apunta exclusivamente al mensaje original, nunca a otro.
+        await this.sock.relayMessage(this.chat, {
+          botForwardedMessage: {
+            message: {
+              protocolMessage: {
+                key: { remoteJid: this.chat, fromMe: true, id: this.messageId },
+                type: 14,
+                editedMessage: content,
+                timestampMs: Date.now(),
+              },
+            },
+          },
+        }, { additionalAttributes: { edit: '1' } });
       }
+      this.lastEditAt = Date.now();
+    } catch (error) {
+      // Un fallo de la interfaz no debe cancelar la descarga.
+      this.disabled = true;
+      console.warn('[play2] No se pudo actualizar Steps:', error.message);
     }
   }
 }
@@ -106,7 +127,8 @@ export default {
       const id = yt.extractId(text);
       await progress.update('search', id ? 'Resolviendo enlace' : 'Buscando video', id ? 'Consultando información del enlace de YouTube.' : `Búsqueda: ${text}`, 'Buscando video…');
       const info = id ? await yt.getInfo(id) : await yt.search(text);
-      await progress.update('search', 'Video localizado', `${info.title} · ${info.author || 'Desconocido'} · ${info.duration || 'N/A'} · ${info.views || 'N/A'} vistas`, 'Información encontrada');
+      await progress.update('search', 'Video localizado', info.title, 'Información encontrada');
+      await progress.update('info', 'Información del video', `${info.author || 'Desconocido'} · ${info.duration || 'N/A'} · ${info.views || 'N/A'} vistas`, 'Preparando video…');
       const pub = info.published ? `\n\`Publicado:\` ${info.published}` : '';
       const caption = `${personality.emoji('🍙')} Título: *${info.title}*\n\`Canal:\` ${info.author}\n\`Duración:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
       try {
@@ -271,7 +293,7 @@ class YtVideo {
       chunks.push(Buffer.from(chunk));
       received += chunk.byteLength;
       const now = Date.now();
-      if (now - lastUpdate >= 5000) {
+      if (now - lastUpdate >= 2000) {
         const speed = (received - lastBytes) * 1000 / (now - lastUpdate);
         await onProgress({ type: 'progress', received, total, speed });
         lastUpdate = Date.now();
