@@ -30,6 +30,14 @@ export class MessageSerializer {
   #extractBody(content, type) {
     if (!content || !type) return '';
     const msg = content[type];
+    if (type === 'interactiveResponseMessage') {
+      try {
+        const params = JSON.parse(msg?.nativeFlowResponseMessage?.paramsJson || '{}');
+        return typeof params?.id === 'string' ? params.id.trim() : '';
+      } catch {
+        return '';
+      }
+    }
     return (
       content.conversation ||
       msg?.text ||
