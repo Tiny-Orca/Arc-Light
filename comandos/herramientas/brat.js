@@ -18,7 +18,7 @@ const family = names.map(n => `'${n}'`).join(', ');
 const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const probe = (text, size) => sharp({
-  text: { text: escape(text), font: `${names.join(', ')} Bold ${size}`, ...(fontfile && { fontfile }), rgba: true, dpi: 72 },
+  text: { text: escape(text), font: `${names.join(', ')} ${size}`, ...(fontfile && { fontfile }), rgba: true, dpi: 72 },
 }).png().toBuffer({ resolveWithObject: true }).then(r => r.info.width);
 
 async function advances(words) {
@@ -70,8 +70,8 @@ async function renderBrat(text) {
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${CANVAS_SIZE}" height="${CANVAS_SIZE}">
 <rect width="100%" height="100%" fill="#ffffff"/>
-<g fill="#000000" font-family="${family}" font-weight="bold" font-size="${fontSize}">${nodes.join('')}</g></svg>`;
-  return sharp(Buffer.from(svg), { density: 72 }).blur(2).jpeg({ quality: 10, chromaSubsampling: '4:2:0' }).toBuffer();
+<g fill="#000000" font-family="${family}" font-weight="normal" font-size="${fontSize}">${nodes.join('')}</g></svg>`;
+  return sharp(Buffer.from(svg), { density: 72 }).blur(2).jpeg({ quality: 6, chromaSubsampling: '4:2:0' }).toBuffer();
 }
 
 export default {
