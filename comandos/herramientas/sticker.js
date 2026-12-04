@@ -47,7 +47,7 @@ export default {
 
 class Sticker {
   #maxSec = 15;
-  #maxBytes = 500 * 1024;
+  #maxBytes = 850 * 1024;
   #exifHeader = Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
 
   parseArgs(args, personality) {
@@ -129,7 +129,7 @@ class Sticker {
         audio = await fs.readFile(audioPath);
         if (!audio.length) throw new Error('No se pudo extraer el audio del video.');
       }
-      const stages = [[20, 70], [20, 50], [18, 35], [16, 24], [14, 14], [12, 8], [10, 5]];
+      const stages = [[20, 70], [20, 50], [18, 35], [16, 24], [14, 14], [12, 8]];
       for (const [fps, quality] of stages) {
         const vf = `setpts=PTS-STARTPTS,fps=${fps}:round=near,hqdn3d=2:2:3:3,scale=512:512:force_original_aspect_ratio=decrease:flags=bicubic,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,setsar=1`;
         await this.#run('ffmpeg', ['-y', '-v', 'error', '-i', inp, '-t', String(this.#maxSec), '-vf', vf, '-c:v', 'libwebp', '-lossless', '0', '-compression_level', '4', '-q:v', String(quality), '-loop', '0', '-preset', 'picture', '-an', '-vsync', '0', out]);
