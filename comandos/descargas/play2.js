@@ -1,23 +1,141 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+
+const section = primitive => ({
+  __typename: 'GenAIUnifiedResponseSection',
+  view_model: { __typename: 'GenAISingleLayoutViewModel', primitive },
+});
+
+const mb = bytes => `${(bytes / 1024 ** 2).toFixed(2)} MiB`;
+
+class LiveSteps {
+  constructor(sock, chat) {
+    this.sock = sock;
+    this.chat = chat;
+    this.responseId = `play2-${randomUUID()}`;
+    this.messageId = `3EB0${randomBytes(9).toString('hex').toUpperCase()}`;
+    this.entries = [];
+    this.sent = false;
+    this.disabled = false;
+  }
+
+  async update(id, header, body, title = header, inProgress = true) {
+    const entry = { id, header, body };
+    const index = this.entries.findIndex(x => x.id === id);
+    if (index < 0) this.entries.push(entry);
+    else this.entries[index] = entry;
+    if (this.disabled) return;
+
+    const data = Buffer.from(JSON.stringify({
+      __typename: 'GenAIUnifiedResponse',
+      response_id: this.responseId,
+      sections: [
+        section({ __typename: 'GenAIMarkdownTextUXPrimitive', text: '' }),
+        section({
+          __typename: 'GenAIBotProgressStatusPrimitive',
+          title,
+          is_in_progress: inProgress,
+          icon: 'THINKING',
+        }),
+      ],
+      embedded_screens: [{
+        __typename: 'FOAUnifiedResponseEmbeddedScreen',
+        title: 'Proceso de descarga',
+        content: [{
+          __typename: 'FOAEmbeddedScreenContentTabbed',
+          tabs: [{
+            __typename: 'FOAUnifiedResponseTab',
+            id: 'steps', tab_header: 'Steps', sections: [],
+            step_entries: this.entries.map(({ header, body }) => ({
+              __typename: 'GenAIStepThoughtEntry', header, body,
+            })),
+          }],
+        }],
+      }],
+    }));
+
+    const message = {
+      botForwardedMessage: {
+        message: {
+          richResponseMessage: {
+            messageType: 1,
+            unifiedResponse: { data },
+            contextInfo: {
+              forwardingScore: 3, isForwarded: true,
+              forwardedAiBotMessageInfo: { botJid: '259786046210223@bot' },
+              forwardOrigin: 4,
+              botMessageSharingInfo: { botEntryPointOrigin: 1, forwardScore: 4 },
+            },
+          },
+        },
+      },
+    };
+
+    try {
+      if (!this.sent) {
+        await this.sock.relayMessage(this.chat, message, { messageId: this.messageId });
+        this.sent = true;
+      } else {
+        await this.sock.relayMessage(this.chat, {
+          protocolMessage: {
+            key: { remoteJid: this.chat, fromMe: true, id: this.messageId },
+            type: 14,
+            editedMessage: message,
+            timestampMs: Date.now(),
+          },
+        }, { additionalAttributes: { edit: '1' } });
+      }
+    } catch (error) {
+      // Un fallo de la interfaz no debe cancelar la descarga.
+      this.disabled = true;
+      console.warn('[play2] No se pudo actualizar Steps:', error.message);
+    }
+  }
+}
+
 export default {
   name: 'play2',
   aliases: ['ytmp4', 'video'],
   description: 'Busca y descarga un video de YouTube en MP4',
-  async execute(m, { personality, text, prefix }) {
-    if (!text) return m.reply(`> ${personality.emoji('🌳')} Ingresa el nombre o enlace de YouTube.\nEjemplo: *${prefix}play2* billie jean`);
-    await m.react('🕓');
+  async execute(m, { personality, bot, text, prefix }) {
+    if (!text?.trim()) return m.reply(`> ${personality.emoji('🌳')} Ingresa el nombre o enlace de YouTube.\nEjemplo: *${prefix}play2* video de naturaleza`);
+    const progress = new LiveSteps(bot.sock, m.chat);
     const yt = new YtVideo();
+    const started = Date.now();
     try {
+      await m.react('🕓');
       const id = yt.extractId(text);
-      const videoPromise = id ? yt.download(`https://www.youtube.com/watch?v=${id}`) : null;
+      await progress.update('search', id ? 'Resolviendo enlace' : 'Buscando video', id ? 'Consultando información del enlace de YouTube.' : `Búsqueda: ${text}`, 'Buscando video…');
       const info = id ? await yt.getInfo(id) : await yt.search(text);
-      const pending = videoPromise || yt.download(info.url);
+      await progress.update('search', 'Video localizado', info.title, 'Información encontrada');
+      await progress.update('info', 'Información del video', `${info.author || 'Desconocido'} · ${info.duration || 'N/A'} · ${info.views || 'N/A'} vistas`, 'Preparando video…');
       const pub = info.published ? `\n\`Publicado:\` ${info.published}` : '';
       const caption = `${personality.emoji('🍙')} Título: *${info.title}*\n\`Canal:\` ${info.author}\n\`Duración:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
-      await m.reply({ image: { url: info.thumbnail }, caption });
-      const { buffer, filename, quality } = await pending;
+      try {
+        await m.reply({ image: { url: info.thumbnail }, caption });
+      } catch (error) {
+        console.warn('[play2] Vista previa no disponible:', error.message);
+        await m.reply(caption);
+      }
+      const { buffer, filename, quality } = await yt.download(info.url, async event => {
+        if (event.type === 'request') {
+          await progress.update('api', 'Preparando MP4', `Solicitando ${event.quality} al servidor.`, 'Preparando MP4…');
+        } else if (event.type === 'ready') {
+          await progress.update('api', 'MP4 disponible', `Calidad: ${event.quality}.`, 'Iniciando descarga…');
+        } else if (event.type === 'progress') {
+          const amount = event.total ? `${mb(event.received)} de ${mb(event.total)}` : `${mb(event.received)} recibidos`;
+          const percent = event.total ? Math.min(99, Math.floor(event.received / event.total * 100)) : null;
+          const title = percent === null ? `Descargando · ${mb(event.received)}` : `Descargando video · ${percent}%`;
+          await progress.update('download', 'Descargando archivo', `${amount}${event.speed ? ` · ${mb(event.speed)}/s` : ''}`, title);
+        } else if (event.type === 'done') {
+          await progress.update('download', 'Descarga completada', `${mb(event.received)} · 100%`, 'Descarga completada');
+        }
+      });
+      await progress.update('send', 'Enviando video', `MP4 · ${quality} · ${mb(buffer.length)}`, 'Enviando video a WhatsApp…');
       await m.reply({ video: buffer, mimetype: 'video/mp4', fileName: filename, caption: `\`Descargado en ${quality}\`` });
+      await progress.update('send', 'Video enviado', `Proceso finalizado en ${((Date.now() - started) / 1000).toFixed(1)} s.`, 'Video enviado correctamente', false);
       await m.react('✅');
     } catch (err) {
+      await progress.update('error', 'Error durante el proceso', err.message, 'No se pudo completar la descarga', false);
       await m.react('❌');
       await m.reply(`> Error: ${err.message}`);
     }
@@ -32,9 +150,7 @@ class YtVideo {
   #fmtDate = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   #fmtNum = new Intl.NumberFormat('es-HN', { notation: 'compact', maximumFractionDigits: 1 });
 
-  extractId(s = '') {
-    return s.trim().match(this.#idRe)?.[1] || null;
-  }
+  extractId(s = '') { return s.trim().match(this.#idRe)?.[1] || null; }
 
   #json(html, marker) {
     const start = html.indexOf('{', html.indexOf(marker));
@@ -42,7 +158,7 @@ class YtVideo {
     for (let i = start, d = 0, str = false, esc = false; i < html.length; i++) {
       const c = html[i];
       if (esc) { esc = false; continue; }
-      if (c === '\\') { esc = true; continue; }
+      if (str && c === '\\') { esc = true; continue; }
       if (c === '"') { str = !str; continue; }
       if (str) continue;
       if (c === '{') d++;
@@ -52,7 +168,7 @@ class YtVideo {
   }
 
   #dur(sec) {
-    const t = Number(sec) || 0;
+    const t = Math.floor(Number(sec) || 0);
     if (!t) return 'En vivo';
     const [h, m, s] = [Math.floor(t / 3600), Math.floor((t % 3600) / 60), t % 60];
     const p = n => String(n).padStart(2, '0');
@@ -72,12 +188,12 @@ class YtVideo {
 
   async #thumb(id) {
     const max = `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`;
-    try { if ((await fetch(max, { method: 'HEAD' })).ok) return max; } catch {}
+    try { if ((await fetch(max, { method: 'HEAD', signal: AbortSignal.timeout(8000) })).ok) return max; } catch {}
     return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
   }
 
   async search(query) {
-    const res = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=es`, { headers: this.#hdr });
+    const res = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=es`, { headers: this.#hdr, signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`YouTube respondió ${res.status}`);
     const data = this.#json(await res.text(), 'ytInitialData =');
     const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
@@ -85,8 +201,7 @@ class YtVideo {
       const v = sec?.itemSectionRenderer?.contents?.find(i => i.videoRenderer?.videoId)?.videoRenderer;
       if (!v) continue;
       return {
-        id: v.videoId,
-        url: `https://www.youtube.com/watch?v=${v.videoId}`,
+        id: v.videoId, url: `https://www.youtube.com/watch?v=${v.videoId}`,
         title: v.title?.runs?.map(r => r.text).join('') || 'Sin título',
         author: v.ownerText?.runs?.[0]?.text || 'Desconocido',
         duration: v.lengthText?.simpleText || 'En vivo',
@@ -102,7 +217,7 @@ class YtVideo {
     const url = `https://www.youtube.com/watch?v=${id}`;
     const info = { id, url, title: null, author: null, duration: null, views: null, published: null };
     try {
-      const res = await fetch(`${url}&hl=es`, { headers: this.#hdr });
+      const res = await fetch(`${url}&hl=es`, { headers: this.#hdr, signal: AbortSignal.timeout(30000) });
       if (res.ok) {
         const html = await res.text();
         const p = this.#json(html, 'ytInitialPlayerResponse =');
@@ -120,13 +235,13 @@ class YtVideo {
     } catch {}
     if (!info.duration) {
       try {
-        const sh = await fetch(`https://www.youtube.com/shorts/${id}?hl=es`, { headers: this.#hdr });
+        const sh = await fetch(`https://www.youtube.com/shorts/${id}?hl=es`, { headers: this.#hdr, signal: AbortSignal.timeout(15000) });
         const ms = sh.ok ? (await sh.text()).match(/"approxDurationMs":"(\d+)"/)?.[1] : null;
         if (ms) info.duration = this.#dur(Math.round(+ms / 1000));
       } catch {}
     }
     if (!info.title) {
-      const o = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+      const o = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, { signal: AbortSignal.timeout(15000) }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
       info.title = o.title || 'Sin título';
       info.author = info.author || o.author_name || 'Desconocido';
     }
@@ -134,14 +249,40 @@ class YtVideo {
     return info;
   }
 
-  async download(videoUrl) {
+  async download(videoUrl, onProgress = async () => {}) {
     const q = this.#qualities[Math.floor(Math.random() * this.#qualities.length)];
-    const res = await fetch(`${this.#api}?url=${encodeURIComponent(videoUrl)}&quality=${q}`);
+    await onProgress({ type: 'request', quality: q });
+    const res = await fetch(`${this.#api}?url=${encodeURIComponent(videoUrl)}&quality=${q}`, { signal: AbortSignal.timeout(180000) });
     if (!res.ok) throw new Error(`API de video respondió ${res.status}`);
     const data = await res.json();
     if (!data?.status || !data?.media?.url) throw new Error('No se pudo obtener el video.');
-    const file = await fetch(data.media.url);
-    if (!file.ok) throw new Error(`Error al descargar el MP4 (${file.status})`);
-    return { buffer: Buffer.from(await file.arrayBuffer()), filename: data.media.filename || `${data.id || 'video'}.mp4`, quality: data.media.quality || q };
+    const quality = data.media.quality || q;
+    await onProgress({ type: 'ready', quality });
+    const file = await fetch(data.media.url, { signal: AbortSignal.timeout(300000) });
+    if (!file.ok || !file.body) throw new Error(`Error al descargar el MP4 (${file.status})`);
+    const encoding = file.headers.get('content-encoding');
+    const length = Number(file.headers.get('content-length'));
+    const total = (!encoding || encoding === 'identity') && Number.isSafeInteger(length) && length > 0 ? length : null;
+    const chunks = [];
+    let received = 0;
+    let lastUpdate = Date.now();
+    let lastBytes = 0;
+    await onProgress({ type: 'progress', received, total, speed: 0 });
+    for await (const chunk of file.body) {
+      chunks.push(Buffer.from(chunk));
+      received += chunk.byteLength;
+      const now = Date.now();
+      if (now - lastUpdate >= 2000) {
+        const speed = (received - lastBytes) * 1000 / (now - lastUpdate);
+        await onProgress({ type: 'progress', received, total, speed });
+        lastUpdate = Date.now();
+        lastBytes = received;
+      }
+    }
+    if (!received) throw new Error('El MP4 recibido está vacío.');
+    if (total && received !== total) throw new Error('El MP4 recibido está incompleto.');
+    const buffer = Buffer.concat(chunks, received);
+    await onProgress({ type: 'done', received, total });
+    return { buffer, filename: data.media.filename || `${data.id || 'video'}.mp4`, quality };
   }
 }
