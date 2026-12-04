@@ -48,8 +48,6 @@ export default {
 class Sticker {
   #maxSec = 15;
   #maxBytes = 500 * 1024;
-  #rawFields = Symbol.for('arclight.soundStickerPayload');
-  #encodePatched = Symbol.for('arclight.soundStickerEncode');
   #exifHeader = Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
 
   parseArgs(args, personality) {
@@ -144,76 +142,49 @@ class Sticker {
     }
   }
 
-  #patchProto() {
-    if (proto.Message.encode[this.#encodePatched]) return;
-    const original = proto.Message.encode;
-    const field = this.#rawFields;
-    const patched = function (message, writer) {
-      const out = original.call(this, message, writer);
-      const payload = message?.[field];
-      if (payload) out.uint32(134 * 8 + 2).bytes(payload);
-      return out;
-    };
-    patched[this.#encodePatched] = true;
-    proto.Message.encode = patched;
-  }
-
-  #varint(n) {
-    const out = [];
-    while (n > 127) { out.push((n % 128) | 128); n = Math.floor(n / 128); }
-    out.push(n);
-    return Buffer.from(out);
-  }
-
-  #ld(field, body) {
-    return Buffer.concat([this.#varint(field * 8 + 2), this.#varint(body.length), body]);
-  }
-
-  #mediaDomain(mediaKey) {
-    return this.#ld(74, Buffer.concat([Buffer.from([0x08, 0x01]), this.#ld(2, Buffer.from(mediaKey))]));
-  }
-
-  #mediaFields(msg) {
-    const { url, directPath, mediaKey, fileSha256, fileEncSha256, fileLength, mediaKeyTimestamp } = msg;
+  #mediaInfo(media) {
+    const { url, directPath, mediaKey, fileSha256, fileEncSha256, fileLength, mediaKeyTimestamp } = media;
     return { url, directPath, mediaKey, fileSha256, fileEncSha256, fileLength, mediaKeyTimestamp };
+  }
+
+  #domain(mediaKey) {
+    return { mediaKeyDomain: 1, e2EeMediaKey: mediaKey };
   }
 
   async sendAudioSticker(sock, jid, audio, sticker) {
     if (!sock?.waUploadToServer || !sock?.relayMessage) throw new Error('La conexión del bot no permite enviar stickers con audio.');
+    if (!('audioStickerMessage' in proto.Message.prototype)) throw new Error('Actualiza bugleys: no soporta audioStickerMessage.');
     const upload = { upload: sock.waUploadToServer };
     const mimetype = 'audio/ogg; codecs=opus';
     const [audioMedia, stickerMedia] = await Promise.all([
       prepareWAMessageMedia({ audio, mimetype }, upload),
-      prepareWAMessageMedia({ sticker, isAnimated: true }, upload),
+      prepareWAMessageMedia({ sticker }, upload),
     ]);
     const a = audioMedia.audioMessage;
     const s = stickerMedia.stickerMessage;
     if (!a || !s) throw new Error('No se pudo preparar el sticker con audio.');
 
-    const audioBytes = Buffer.concat([
-      Buffer.from(proto.Message.AudioMessage.encode(
-        proto.Message.AudioMessage.create({ ...this.#mediaFields(a), mimetype })
-      ).finish()),
-      this.#ld(17, this.#mediaDomain(a.mediaKey)),
-    ]);
-
-    const stickerBytes = Buffer.concat([
-      Buffer.from(proto.Message.StickerMessage.encode(
-        proto.Message.StickerMessage.create({
-          ...this.#mediaFields(s),
+    const message = proto.Message.fromObject({
+      messageContextInfo: { messageSecret: crypto.randomBytes(32) },
+    });
+    message.audioStickerMessage = proto.Message.FutureProofMessage.create({
+      message: proto.Message.create({
+        stickerMessage: proto.Message.StickerMessage.create({
+          ...this.#mediaInfo(s),
           mimetype: 'image/webp',
           width: 512,
           height: 512,
           isAnimated: true,
           stickerSentTs: Date.now(),
-        })
-      ).finish()),
-      this.#ld(17, Buffer.concat([this.#mediaDomain(s.mediaKey), this.#ld(82, this.#varint(13001))])),
-    ]);
-
-    const message = proto.Message.create({ messageContextInfo: { messageSecret: crypto.randomBytes(32) } });
-    message[this.#rawFields] = this.#ld(1, this.#ld(26, Buffer.concat([stickerBytes, this.#ld(26, audioBytes)])));
-    this.#patchProto();
+          contextInfo: { mediaDomainInfo: this.#domain(s.mediaKey), experienceIds: [13001] },
+          audioMessage: proto.Message.AudioMessage.create({
+            ...this.#mediaInfo(a),
+            mimetype,
+            contextInfo: { mediaDomainInfo: this.#domain(a.mediaKey) },
+          }),
+        }),
+      }),
+    });
     await sock.relayMessage(jid, message, {});
   }
 }
