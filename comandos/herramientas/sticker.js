@@ -22,7 +22,14 @@ export default {
     if (isVideo && Number(target.msg?.seconds || 0) > 15) {
       return m.reply(`> ${personality.emoji('🌳')} El video no debe durar más de *15 segundos*.`);
     }
-    await m.react('🕓');
+    const react = async emoji => {
+      try {
+        await m.react(emoji);
+      } catch (err) {
+        console.warn('[sticker] reacción fallida:', err.message);
+      }
+    };
+    await react('🕓');
     const stk = new Sticker();
     const { noAudio, meta } = stk.parseArgs(args, personality);
     try {
@@ -40,16 +47,15 @@ export default {
           } catch (err) {
             console.warn('[sticker] audioStickerMessage falló, se envía sin audio:', err.message);
             await m.reply({ sticker: video.sticker });
-            await m.reply(`> ⚠️ No se pudo enviar el audio del sticker (${err.message}). Se envió sin audio.`);
           }
         } else {
           await m.reply({ sticker: video.sticker });
-          if (video.warning) await m.reply(`> ⚠️ ${video.warning}`);
+          if (video.warning) console.warn('[sticker]', video.warning);
         }
       }
-      await m.react('✅');
+      await react('✅');
     } catch (err) {
-      await m.react('❌');
+      await react('❌');
       await m.reply(`> Error: ${err.message}`);
     }
   },
@@ -201,7 +207,9 @@ class Sticker {
       await this.#assertFile(out, 'el sticker');
       return await this.addExif(await fs.readFile(out), meta);
     } finally {
-      await fs.rm(dir, { recursive: true, force: true });
+      await fs.rm(dir, { recursive: true, force: true }).catch(err => {
+        console.warn('[sticker] limpieza fallida:', err.message);
+      });
     }
   }
 
@@ -242,11 +250,20 @@ class Sticker {
 
   async #fit(src, dir, meta) {
     const out = path.join(dir, `output-${src.name}.webp`);
+    let lastErr = null;
+    let oversized = false;
     for (const stage of this.#stages) {
-      await this.#toWebp(src, out, stage);
-      const sticker = await this.addExif(await fs.readFile(out), meta);
-      if (sticker.length <= this.#maxBytes) return sticker;
+      try {
+        await this.#toWebp(src, out, stage);
+        const sticker = await this.addExif(await fs.readFile(out), meta);
+        if (sticker.length <= this.#maxBytes) return sticker;
+        oversized = true;
+      } catch (err) {
+        lastErr = err;
+        console.warn('[sticker] etapa fallida:', err.message);
+      }
     }
+    if (!oversized && lastErr) throw lastErr;
     throw new StickerError('El video es demasiado complejo para crear un sticker dentro del límite de tamaño. Prueba con un video más corto.');
   }
 
@@ -285,7 +302,6 @@ class Sticker {
       try {
         info = await this.#probe(raw);
       } catch (err) {
-        if (err instanceof StickerError) throw err;
         info = await this.#probe(raw, true).catch(() => {
           throw new StickerError(`No se pudo leer el video (¿archivo dañado o formato no soportado?). ${err.message}`);
         });
@@ -305,7 +321,6 @@ class Sticker {
           built = { src, sticker: await this.#fit(src, dir, meta) };
           break;
         } catch (err) {
-          if (err instanceof StickerError) throw err;
           lastErr = err;
           console.warn('[sticker] estrategia fallida:', err.message);
         }
@@ -331,7 +346,9 @@ class Sticker {
       }
       return { sticker, audio, seconds, warning };
     } finally {
-      await fs.rm(dir, { recursive: true, force: true });
+      await fs.rm(dir, { recursive: true, force: true }).catch(err => {
+        console.warn('[sticker] limpieza fallida:', err.message);
+      });
     }
   }
 
