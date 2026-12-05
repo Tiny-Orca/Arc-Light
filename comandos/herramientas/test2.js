@@ -18,7 +18,7 @@ const AUDIO_MIME = 'audio/ogg; codecs=opus';
 export default {
   name: 's2',
   aliases: ['sticker2'],
-  description: 'Crea stickers animados con audio reforzado.',
+  description: 'Crea stickers animados con audio sincronizado y reforzado.',
 
   async execute(m, { personality, bot, args, prefix }) {
     const target = m.quoted || m;
@@ -56,7 +56,12 @@ export default {
 
       if (isImage) {
         const sticker = await stk.fromImage(buffer, meta);
-        await sock.sendMessage(m.chat, { sticker }, { quoted });
+
+        await sock.sendMessage(
+          m.chat,
+          { sticker },
+          { quoted }
+        );
       } else if (isSticker) {
         const sticker = await stk.addExif(buffer, meta);
 
@@ -109,6 +114,7 @@ export default {
       await react('✅');
     } catch (err) {
       console.error('[sticker2]', err);
+
       await react('❌');
 
       await m.reply(
@@ -251,6 +257,7 @@ class Sticker {
     }
 
     const number = Number(value);
+
     return Number.isFinite(number) ? number : null;
   }
 
@@ -280,11 +287,11 @@ class Sticker {
       }, timeout);
 
       proc.stdout.on('data', data => {
-        stdout = (stdout + data.toString()).slice(-1048576);
+        stdout = (stdout + data).slice(-1048576);
       });
 
       proc.stderr.on('data', data => {
-        stderr = (stderr + data.toString()).slice(-65536);
+        stderr = (stderr + data).slice(-65536);
       });
 
       proc.once('error', err => {
@@ -308,6 +315,7 @@ class Sticker {
         );
 
         error.stderr = stderr;
+
         reject(error);
       });
     });
@@ -360,7 +368,12 @@ class Sticker {
     let animated = false;
 
     while (offset + 8 <= end) {
-      const id = buffer.toString('ascii', offset, offset + 4);
+      const id = buffer.toString(
+        'ascii',
+        offset,
+        offset + 4
+      );
+
       const size = buffer.readUInt32LE(offset + 4);
       const start = offset + 8;
 
@@ -408,6 +421,38 @@ class Sticker {
     };
   }
 
+  async #firstVideoTimestamp(file, index, fallback) {
+    try {
+      const output = await this.#run(
+        'ffprobe',
+        [
+          '-v', 'error',
+          '-select_streams', String(index),
+          '-read_intervals', '%+#32',
+          '-show_frames',
+          '-show_entries', 'frame=best_effort_timestamp_time,pts_time',
+          '-of', 'json',
+          file
+        ],
+        10000
+      );
+
+      const data = JSON.parse(output);
+
+      for (const frame of data.frames || []) {
+        const timestamp =
+          this.#num(frame.best_effort_timestamp_time) ??
+          this.#num(frame.pts_time);
+
+        if (timestamp !== null) {
+          return timestamp;
+        }
+      }
+    } catch {}
+
+    return fallback;
+  }
+
   async #probe(file) {
     try {
       const output = await this.#run(
@@ -438,8 +483,13 @@ class Sticker {
       const fileStart =
         this.#num(data.format?.start_time) ?? 0;
 
-      const videoStart =
-        this.#num(video?.start_time) ?? fileStart;
+      const videoStart = video
+        ? await this.#firstVideoTimestamp(
+            file,
+            video.index,
+            this.#num(video.start_time)
+          )
+        : null;
 
       const timeBase = this.#rate(video?.time_base);
       const durationTs = this.#num(video?.duration_ts);
@@ -465,7 +515,8 @@ class Sticker {
         duration,
         formatDuration: this.#num(data.format?.duration),
         fps,
-        vShift: videoStart - fileStart
+        videoStart,
+        vShift: (videoStart ?? fileStart) - fileStart
       };
     } catch {
       return {
@@ -477,6 +528,7 @@ class Sticker {
         duration: null,
         formatDuration: null,
         fps: 25,
+        videoStart: null,
         vShift: 0
       };
     }
@@ -502,7 +554,7 @@ class Sticker {
           '-'
         ], 30000);
 
-        const matches = [
+        const timestamps = [
           ...output.matchAll(/^out_time_us=(\d+)$/gm)
         ];
 
@@ -514,16 +566,18 @@ class Sticker {
           frames.at(-1)?.[1] || 0
         );
 
-        if (!matches.length || frameCount < 1) {
+        if (!timestamps.length || frameCount < 1) {
           throw new Error(
             'No se pudo medir la duración del video.'
           );
         }
 
-        const lastTimestamp =
-          Number(matches.at(-1)[1]) / 1000000;
+        const lastTimestamp = Number(
+          timestamps.at(-1)[1]
+        ) / 1000000;
 
-        const frameDuration = 1 / Math.max(1, info.fps);
+        const frameDuration =
+          1 / Math.max(1, info.fps);
 
         return {
           lastTimestamp,
@@ -552,20 +606,12 @@ class Sticker {
     try {
       measured = await this.#measureDuration(file, info);
     } catch (err) {
-      console.warn(
-        '[sticker2] Duración:',
-        err.message
-      );
+      console.warn('[sticker2] Duración:', err.message);
 
       throw new StickerError(
         'No pude comprobar la duración real del video.'
       );
     }
-
-    console.log(
-      `[sticker2] Duración comprobada: ` +
-      `${measured.duration.toFixed(3)}s`
-    );
 
     if (measured.lastTimestamp > MAX_SECONDS + 0.05) {
       throw new StickerError(
@@ -642,6 +688,7 @@ class Sticker {
     const image = new webp.Image();
 
     await image.load(buffer);
+
     image.exif = exif;
 
     const result = Buffer.from(
@@ -721,6 +768,7 @@ class Sticker {
 
     await this.#ffmpeg([
       ...source.pre,
+      '-copyts',
       '-i', source.file,
       '-map', source.map,
       '-an',
@@ -785,7 +833,8 @@ class Sticker {
         prepare: async () => ({
           file: raw,
           map: info.videoMap,
-          pre: []
+          pre: [],
+          videoStart: info.videoStart
         })
       },
       {
@@ -796,7 +845,8 @@ class Sticker {
           pre: [
             '-threads', '1',
             ...this.#tolerant
-          ]
+          ],
+          videoStart: info.videoStart
         })
       },
       {
@@ -806,13 +856,15 @@ class Sticker {
 
           await this.#ffmpeg([
             ...this.#tolerant,
+            '-copyts',
             '-i', raw,
             '-map', info.videoMap,
             '-c:v', 'copy',
             '-an',
             '-sn',
             '-dn',
-            '-avoid_negative_ts', 'make_zero',
+            '-map_metadata', '-1',
+            '-avoid_negative_ts', 'disabled',
             '-f', 'matroska',
             file
           ], 30000);
@@ -822,7 +874,8 @@ class Sticker {
           return {
             file,
             map: '0:v:0',
-            pre: []
+            pre: [],
+            videoStart: info.videoStart
           };
         }
       }
@@ -901,7 +954,8 @@ class Sticker {
             if (sticker.length <= MAX_BYTES) {
               return {
                 ...result,
-                sticker
+                sticker,
+                videoStart: source.videoStart
               };
             }
           }
@@ -944,33 +998,106 @@ class Sticker {
     );
   }
 
+  async #validateAudio(file, seconds) {
+    await this.#assertFile(file);
+
+    const buffer = await fs.readFile(file);
+
+    if (
+      buffer.length < 100 ||
+      buffer.toString('ascii', 0, 4) !== 'OggS' ||
+      !buffer.includes(Buffer.from('OpusHead'))
+    ) {
+      throw new Error('Audio Opus inválido.');
+    }
+
+    let output;
+
+    try {
+      output = await this.#run(
+        'ffprobe',
+        [
+          '-v', 'error',
+          '-show_streams',
+          '-show_format',
+          '-of', 'json',
+          file
+        ],
+        10000
+      );
+    } catch {
+      return buffer;
+    }
+
+    const data = JSON.parse(output);
+
+    const stream = (data.streams || []).find(
+      item => item.codec_type === 'audio'
+    );
+
+    if (
+      stream?.codec_name !== 'opus' ||
+      Number(stream.sample_rate) !== 48000 ||
+      Number(stream.channels) !== 1
+    ) {
+      throw new Error('Formato Opus incompatible.');
+    }
+
+    const actual = this.#num(data.format?.duration);
+
+    if (
+      actual !== null &&
+      Math.abs(actual - seconds) > 0.04
+    ) {
+      throw new Error(
+        `Audio desincronizado: ${actual}s frente a ${seconds}s.`
+      );
+    }
+
+    return buffer;
+  }
+
   async #audio(raw, seconds, info, dir) {
     const output = path.join(dir, 'audio.ogg');
     const duration = seconds.toFixed(3);
 
+    const absolute = info.videoStart !== null &&
+      info.videoStart !== undefined;
+
+    const origin = absolute
+      ? info.videoStart
+      : info.vShift ?? 0;
+
     const baseFilters = [
-      `asetpts=PTS-(${info.vShift.toFixed(6)})/TB`,
-      'aresample=48000:async=1000:first_pts=0',
-      'aformat=channel_layouts=mono',
+      `asetpts=PTS-(${origin.toFixed(6)})/TB`,
+      'aresample=48000:async=1:first_pts=0',
+      'aformat=channel_layouts=mono'
+    ];
+
+    const endFilters = [
       'apad',
       `atrim=duration=${duration}`,
-      'asetpts=PTS-STARTPTS'
+      'asetpts=N/SR/TB'
     ];
 
     const compressor =
       'acompressor=mode=upward:threshold=0.125:ratio=3:attack=8:release=120:makeup=3.2:detection=rms';
 
     const limiter =
-      'alimiter=limit=0.85:level=false:latency=true';
+      'alimiter=limit=0.85:attack=5:release=50:level=false:latency=true';
 
     const fallbackLimiter =
-      'alimiter=limit=0.85:level=false';
+      'alimiter=limit=0.85:attack=5:release=50:level=false';
+
+    const compensateLimiter = [
+      'atrim=start=0.005',
+      'asetpts=N/SR/TB'
+    ];
 
     const strategies = [
       {
         pre: [],
         filters: [
-          ...baseFilters,
           compressor,
           limiter
         ],
@@ -986,9 +1113,9 @@ class Sticker {
       {
         pre: this.#tolerant,
         filters: [
-          ...baseFilters,
           compressor,
-          fallbackLimiter
+          fallbackLimiter,
+          ...compensateLimiter
         ],
         encoder: [
           '-c:a', 'libopus',
@@ -1000,9 +1127,9 @@ class Sticker {
       {
         pre: this.#tolerant,
         filters: [
-          ...baseFilters,
           'acompressor=threshold=0.125:ratio=3:attack=8:release=120:makeup=3.2',
-          fallbackLimiter
+          fallbackLimiter,
+          ...compensateLimiter
         ],
         encoder: [
           '-c:a', 'libopus',
@@ -1013,9 +1140,9 @@ class Sticker {
       {
         pre: this.#tolerant,
         filters: [
-          ...baseFilters,
           'volume=10dB',
-          fallbackLimiter
+          fallbackLimiter,
+          ...compensateLimiter
         ],
         encoder: [
           '-c:a', 'opus',
@@ -1035,15 +1162,22 @@ class Sticker {
           force: true
         }).catch(() => {});
 
+        const filters = [
+          ...baseFilters,
+          ...strategy.filters,
+          ...endFilters
+        ].join(',');
+
         await this.#ffmpeg([
           ...strategy.pre,
+          ...(absolute ? ['-copyts'] : []),
           '-i', raw,
           '-map', info.audioMap,
           '-vn',
           '-sn',
           '-dn',
           '-map_metadata', '-1',
-          '-af', strategy.filters.join(','),
+          '-af', filters,
           '-t', duration,
           '-ac', '1',
           '-ar', '48000',
@@ -1052,22 +1186,16 @@ class Sticker {
           output
         ], 30000);
 
-        await this.#assertFile(output);
-
-        const audio = await fs.readFile(output);
-
-        if (
-          audio.length < 100 ||
-          audio.toString('ascii', 0, 4) !== 'OggS' ||
-          !audio.includes(Buffer.from('OpusHead'))
-        ) {
-          throw new Error('Audio Opus inválido.');
-        }
+        const audio = await this.#validateAudio(
+          output,
+          seconds
+        );
 
         console.log(
-          `[sticker2] Audio reforzado | ` +
-          `Estrategia ${index + 1} | ` +
-          `${duration}s | ` +
+          `[sticker2] Audio sincronizado | ` +
+          `Origen: ${origin.toFixed(6)}s | ` +
+          `Duración: ${duration}s | ` +
+          `Estrategia: ${index + 1} | ` +
           `${(audio.length / 1024).toFixed(1)} KiB`
         );
 
@@ -1120,7 +1248,8 @@ class Sticker {
 
       console.log(
         `[sticker2] Video: ${info.duration.toFixed(3)}s | ` +
-        `Contenedor: ${info.formatDuration ?? 'desconocido'}s`
+        `Contenedor: ${info.formatDuration ?? 'desconocido'}s | ` +
+        `Origen: ${info.videoStart ?? 'desconocido'}s`
       );
 
       const result = await this.#fit(
@@ -1137,7 +1266,10 @@ class Sticker {
           audio = await this.#audio(
             raw,
             result.seconds,
-            info,
+            {
+              ...info,
+              videoStart: result.videoStart
+            },
             dir
           );
         } catch (err) {
