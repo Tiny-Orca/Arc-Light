@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { Button } from 'bugleys';
 import { personalityImage } from '../../libreria/personalidades.js';
+import { getMenuClock } from '../../libreria/menu-horario.js';
 
 const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 const database = ['SQLite', process.versions.sqlite].filter(Boolean).join(' ');
@@ -73,13 +74,14 @@ export default {
       }
     }
 
+    const clock = getMenuClock(m, personality);
     const text = [
       menu.divider || divider,
       `   _*${heading}*_`,
-      `> *${personality.emoji('🌉')} Hola buenas noches* @${m.senderNumber} ⋆ ☄.`,
-      [`✎ *Versión* : ${version}`, `✎ *Database* : ${database}`, '✎ *Librería* : Baileys / Bugleys'].join('\n'),
+      `> *${clock.greeting}* @${m.senderNumber} ⋆ ☄.`,
+      [`✎ *Versión* : ${version}`, `✎ *Database* : ${database}`, '✎ *Librería* : Baileys / Bugleys', `✎ *Origen del número* : ${clock.country}`, `✎ *Hora ${clock.source}* : ${clock.time}`].join('\n'),
       menu.quote && `> _"${menu.quote}"_`,
-      '_*ᯓ★ Si encuentras un fallo o algo similar, *contacta con el creador.*_',
+      '_ ᯓ★ Si encuentras un fallo o algo similar, *contacta con el creador.*_',
     ].filter(Boolean).join('\n\n');
 
     const mentions = [m.sender];
