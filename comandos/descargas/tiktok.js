@@ -1,6 +1,6 @@
 export default {
   name: 'tiktok',
-  aliases: ['tt', 'ttdl', 'vt'],
+  aliases: ['tt', 'ttdl', 'tiktok'],
   description: 'Descarga videos de TikTok en calidad HD o SD.',
   async execute(m, { personality, args, text, prefix }) {
     const url = args.find(a => /tiktok\.com/i.test(a)) || (text || '').trim();
