@@ -2,12 +2,23 @@ import { randomBytes, randomUUID } from 'crypto';
 
 const section = primitive => ({
   __typename: 'GenAIUnifiedResponseSection',
-  view_model: { __typename: 'GenAISingleLayoutViewModel', primitive },
+  view_model: {
+    __typename: 'GenAISingleLayoutViewModel',
+    primitive,
+  },
 });
 
 const mb = bytes => `${(bytes / 1024 ** 2).toFixed(2)} MiB`;
-const newMessageId = () => `3EB0${randomBytes(9).toString('hex').toUpperCase()}`;
-const encode = data => Buffer.from(JSON.stringify(data).replace(/[\u007f-\uffff]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
+
+const newMessageId = () =>
+  `3EB0${randomBytes(9).toString('hex').toUpperCase()}`;
+
+const encode = data => Buffer.from(
+  JSON.stringify(data).replace(
+    /[\u007f-\uffff]/g,
+    c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+  )
+);
 
 class LiveSteps {
   constructor(sock, chat) {
@@ -23,7 +34,7 @@ class LiveSteps {
     this.lastEditAt = 0;
   }
 
-  build(sections, embeddedScreens = [], submessages = [], metadata = {}) {
+  build(sections, embeddedScreens = [], metadata = {}) {
     const data = encode({
       __typename: 'GenAIUnifiedResponse',
       response_id: this.responseId,
@@ -44,7 +55,6 @@ class LiveSteps {
         message: {
           richResponseMessage: {
             messageType: 1,
-            submessages,
             unifiedResponse: { data },
             contextInfo: {
               forwardingScore: 3,
@@ -103,7 +113,7 @@ class LiveSteps {
     inProgress = true,
     { force = false, next = null } = {}
   ) {
-    if (this.finished) return;
+    if (this.finished || this.disabled) return;
 
     const entry = { id, header, body };
     const index = this.entries.findIndex(x => x.id === id);
@@ -117,8 +127,6 @@ class LiveSteps {
       if (i < 0) this.entries.push(next);
       else this.entries[i] = next;
     }
-
-    if (this.disabled) return;
 
     if (
       this.sent &&
@@ -155,7 +163,7 @@ class LiveSteps {
           })),
         }],
       }],
-    }], [], {
+    }], {
       progressIndicatorMetadata: {
         progressDescription: title,
         stepsMetadata: this.entries.map(({ header, body }, index) => ({
@@ -168,60 +176,13 @@ class LiveSteps {
 
     try {
       await this.relay(message);
+
+      if (!inProgress) {
+        this.finished = true;
+      }
     } catch (error) {
       this.disabled = true;
       console.warn('[play] No se pudo actualizar Steps:', error.message);
-    }
-  }
-
-  async replaceWithVideo(info, caption) {
-    const url = `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`;
-
-    const message = this.build([
-      section({
-        __typename: 'GenAIImaginePrimitive',
-        imagine_type: 'IMAGE',
-        media: {
-          url,
-          mime_type: 'image/jpeg',
-          width: 480,
-          height: 360,
-        },
-        status: {
-          status: 'READY',
-        },
-      }),
-      section({
-        __typename: 'GenAIMarkdownTextUXPrimitive',
-        text: caption,
-      }),
-    ], [], [
-      {
-        messageType: 1,
-        gridImageMetadata: {
-          gridImageUrl: {
-            imagePreviewUrl: url,
-          },
-          imageUrls: [{
-            imagePreviewUrl: url,
-            imageHighResUrl: url,
-            sourceUrl: url,
-          }],
-        },
-      },
-      {
-        messageType: 2,
-        messageText: caption,
-      },
-    ]);
-
-    try {
-      await this.relay(message);
-      this.finished = true;
-      return true;
-    } catch (error) {
-      console.warn('[play] No se pudo reemplazar Steps:', error.message);
-      return false;
     }
   }
 }
@@ -308,7 +269,10 @@ export default {
               : `${mb(event.received)} recibidos`;
 
             const percent = event.total
-              ? Math.min(99, Math.floor(event.received / event.total * 100))
+              ? Math.min(
+                  99,
+                  Math.floor(event.received / event.total * 100)
+                )
               : null;
 
             const title = percent === null
@@ -329,9 +293,10 @@ export default {
               'Preparando envío…',
               true,
               {
+                force: true,
                 next: {
                   id: 'send',
-                  header: 'Enviando audio',
+                  header: 'Preparando audio',
                   body: 'MP3 listo para enviar.',
                 },
               }
@@ -340,65 +305,52 @@ export default {
         }
       );
 
-      const details = [
-        ['Canal', info.author || 'Desconocido'],
-        ['Duración', info.duration || 'N/A'],
-        ['Vistas', info.views || 'N/A'],
-        ...(info.published ? [['Publicado', info.published]] : []),
-        ['Calidad', quality],
-        ['Enlace', info.url],
-      ];
-
-      const heading = `${personality.emoji('🍙')} ${info.title}`;
-
-      const richCaption = [
-        `**${heading}**`,
+      const caption = [
+        `${personality.emoji('🍙')} Título: *${info.title}*`,
         '',
-        ...details.map(([key, value]) => `**${key}:** ${value}`),
+        `\`Canal:\` ${info.author || 'Desconocido'}`,
+        `\`Duración:\` ${info.duration || 'N/A'}`,
+        `\`Vistas:\` ${info.views || 'N/A'}`,
+        ...(info.published
+          ? [`\`Publicado:\` ${info.published}`]
+          : []),
+        `\`Calidad:\` ${quality}`,
+        `\`Tamaño:\` ${mb(buffer.length)}`,
+        `\`Enlace:\` ${info.url}`,
       ].join('\n');
 
-      const nativeCaption = [
-        `*${heading}*`,
-        '',
-        ...details.map(([key, value]) => `\`${key}:\` ${value}`),
-      ].join('\n');
-
-      const replaced = await progress.replaceWithVideo(
-        info,
-        richCaption
+      await progress.update(
+        'send',
+        'Audio preparado correctamente',
+        `MP3 · ${quality} · ${mb(buffer.length)}\nProceso completado en ${((Date.now() - started) / 1000).toFixed(1)} s.`,
+        'Descarga completada correctamente',
+        false,
+        { force: true }
       );
 
-      if (!replaced) {
-        try {
-          await m.reply({
-            image: {
-              url: `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`,
-            },
-            caption: nativeCaption,
-          });
-        } catch {
-          await m.reply({
-            text: nativeCaption,
-            linkPreview: false,
-          });
-        }
+      progress.finished = true;
+
+      try {
+        await m.reply({
+          image: {
+            url: info.thumbnail ||
+              `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`,
+          },
+          caption,
+        });
+      } catch {
+        await m.reply({
+          text: caption,
+          linkPreview: false,
+        });
       }
 
       await m.reply({
         audio: buffer,
         mimetype: 'audio/mpeg',
         fileName: filename,
+        ptt: false,
       });
-
-      if (!replaced) {
-        await progress.update(
-          'send',
-          'Audio enviado',
-          `Proceso finalizado en ${((Date.now() - started) / 1000).toFixed(1)} s.`,
-          'Audio enviado correctamente',
-          false
-        );
-      }
 
       await m.react('✅');
     } catch (err) {
@@ -406,8 +358,9 @@ export default {
         'error',
         'Error durante el proceso',
         err.message,
-        'No se pudo completar la descarga',
-        false
+        'No se pudo completar el proceso',
+        false,
+        { force: true }
       );
 
       await m.react('❌');
@@ -419,7 +372,7 @@ export default {
 class YtAudio {
   #api = 'https://fvch-un.onrender.com/audio';
 
-  #idRe = /(?:youtu\.be\/|youtube\.com\/(?:watch\?.*v=|embed\/|v\/|shorts\/))([a-zA-Z0-9_-]{11})/;
+  #idRe = /(?:youtu\.be\/|youtube\.com\/(?:watch\?.*v=|embed\/|v\/|shorts\/|live\/))([a-zA-Z0-9_-]{11})/;
 
   #hdr = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
@@ -440,15 +393,29 @@ class YtAudio {
   });
 
   extractId(s = '') {
-    return s.trim().match(this.#idRe)?.[1] || null;
+    const input = s.trim();
+
+    if (/^[a-zA-Z0-9_-]{11}$/.test(input)) {
+      return input;
+    }
+
+    return input.match(this.#idRe)?.[1] || null;
   }
 
   #json(html, marker) {
-    const start = html.indexOf('{', html.indexOf(marker));
+    const position = html.indexOf(marker);
 
-    if (start < 0 || !html.includes(marker)) return null;
+    if (position < 0) return null;
 
-    for (let i = start, d = 0, str = false, esc = false; i < html.length; i++) {
+    const start = html.indexOf('{', position);
+
+    if (start < 0) return null;
+
+    for (
+      let i = start, d = 0, str = false, esc = false;
+      i < html.length;
+      i++
+    ) {
       const c = html[i];
 
       if (esc) {
@@ -468,8 +435,9 @@ class YtAudio {
 
       if (str) continue;
 
-      if (c === '{') d++;
-      else if (c === '}' && --d === 0) {
+      if (c === '{') {
+        d++;
+      } else if (c === '}' && --d === 0) {
         try {
           return JSON.parse(html.slice(start, i + 1));
         } catch {
@@ -513,8 +481,23 @@ class YtAudio {
     const m = String(v ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/);
 
     return m
-      ? this.#fmtDate.format(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])))
+      ? this.#fmtDate.format(
+          new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
+        )
       : (v || null);
+  }
+
+  #thumbnail(thumbnails, id) {
+    const images = Array.isArray(thumbnails)
+      ? thumbnails.filter(x => x?.url)
+      : [];
+
+    const best = images.sort(
+      (a, b) => (b.width || 0) - (a.width || 0)
+    )[0];
+
+    return best?.url ||
+      `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
   }
 
   async search(query) {
@@ -559,7 +542,13 @@ class YtAudio {
           v.shortViewCountText?.simpleText ||
           v.viewCountText?.simpleText
         ),
-        published: this.#date(v.publishedTimeText?.simpleText),
+        published: this.#date(
+          v.publishedTimeText?.simpleText
+        ),
+        thumbnail: this.#thumbnail(
+          v.thumbnail?.thumbnails,
+          v.videoId
+        ),
       };
     }
 
@@ -577,6 +566,7 @@ class YtAudio {
       duration: null,
       views: null,
       published: null,
+      thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
     };
 
     try {
@@ -637,6 +627,11 @@ class YtAudio {
           p?.microformat?.playerMicroformatRenderer?.publishDate ??
           pri?.dateText?.simpleText
         );
+
+        info.thumbnail = this.#thumbnail(
+          d?.thumbnail?.thumbnails,
+          id
+        );
       }
     } catch {}
 
@@ -651,11 +646,15 @@ class YtAudio {
         );
 
         const ms = sh.ok
-          ? (await sh.text()).match(/"approxDurationMs":"(\d+)"/)?.[1]
+          ? (await sh.text()).match(
+              /"approxDurationMs":"(\d+)"/
+            )?.[1]
           : null;
 
         if (ms) {
-          info.duration = this.#dur(Math.round(+ms / 1000));
+          info.duration = this.#dur(
+            Math.round(+ms / 1000)
+          );
         }
       } catch {}
     }
@@ -676,6 +675,10 @@ class YtAudio {
         info.author ||
         o.author_name ||
         'Desconocido';
+
+      if (o.thumbnail_url) {
+        info.thumbnail = o.thumbnail_url;
+      }
     }
 
     return info;
@@ -697,7 +700,9 @@ class YtAudio {
     );
 
     if (!res.ok) {
-      throw new Error(`API de audio respondió ${res.status}`);
+      throw new Error(
+        `API de audio respondió ${res.status}`
+      );
     }
 
     const data = await res.json();
@@ -718,7 +723,9 @@ class YtAudio {
     });
 
     if (!file.ok || !file.body) {
-      throw new Error(`Error al descargar el MP3 (${file.status})`);
+      throw new Error(
+        `Error al descargar el MP3 (${file.status})`
+      );
     }
 
     const encoding = file.headers.get('content-encoding');
@@ -785,7 +792,8 @@ class YtAudio {
 
     return {
       buffer,
-      filename: data.media.filename || `${data.id || 'audio'}.mp3`,
+      filename: data.media.filename ||
+        `${data.id || 'audio'}.mp3`,
       quality,
     };
   }
