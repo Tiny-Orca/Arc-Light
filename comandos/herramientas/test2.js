@@ -13,13 +13,12 @@ import config from '../../config.js';
 
 const MAX_SECONDS = 25;
 const MAX_BYTES = 850 * 1024;
-const FPS = 30;
 const AUDIO_MIME = 'audio/ogg; codecs=opus';
 
 export default {
   name: 's2',
   aliases: ['sticker2'],
-  description: 'Crea stickers a 30 FPS con audio de hasta 25 segundos.',
+  description: 'Crea stickers animados de hasta 25 segundos con audio y FPS adaptativos.',
 
   async execute(m, { personality, bot, args, prefix }) {
     const target = m.quoted || m;
@@ -29,7 +28,9 @@ export default {
 
     if (!isImage && !isVideo && !isSticker) {
       return m.reply(
-        `> ${personality.emoji('🌳')} Responde o envía una imagen, video de hasta 25 segundos o sticker. Usa *${prefix}s2 -noaudio* para videos sin audio.`
+        `> ${personality.emoji('🌳')} Responde o envía una imagen, video de hasta 25 segundos o sticker.\n\n` +
+        `> *${prefix}s2 -st* Audio reforzado.\n` +
+        `> *${prefix}s2 -noaudio* Sin audio.`
       );
     }
 
@@ -48,9 +49,13 @@ export default {
     await react('🕓');
 
     const stk = new Sticker();
-    const { noAudio, meta } = stk.parseArgs(args, personality);
 
     try {
+      const { noAudio, strongAudio, meta } = stk.parseArgs(
+        args,
+        personality
+      );
+
       const sock = bot.sock;
       const quoted = stk.getQuoted(m);
       const data = await target.download();
@@ -84,7 +89,8 @@ export default {
         const video = await stk.fromVideo(
           buffer,
           meta,
-          !noAudio && !target.msg?.gifPlayback
+          !noAudio && !target.msg?.gifPlayback,
+          strongAudio
         );
 
         let sent = false;
@@ -153,22 +159,30 @@ class Sticker {
   ];
 
   #stages = [
-    { quality: 80, detail: 512 },
-    { quality: 65, detail: 512 },
-    { quality: 50, detail: 512 },
-    { quality: 40, detail: 448 },
-    { quality: 30, detail: 384 },
-    { quality: 25, detail: 320 },
-    { quality: 20, detail: 256 },
-    { quality: 12, detail: 256 },
-    { quality: 8, detail: 192 }
+    { fps: 30, quality: 80, detail: 512 },
+    { fps: 30, quality: 60, detail: 512 },
+    { fps: 25, quality: 65, detail: 512 },
+    { fps: 24, quality: 55, detail: 512 },
+    { fps: 20, quality: 55, detail: 512 },
+    { fps: 18, quality: 45, detail: 512 },
+    { fps: 15, quality: 45, detail: 512 },
+    { fps: 12, quality: 45, detail: 512 },
+    { fps: 12, quality: 35, detail: 448 },
+    { fps: 12, quality: 25, detail: 384 },
+    { fps: 12, quality: 18, detail: 320 },
+    { fps: 12, quality: 12, detail: 256 },
+    { fps: 12, quality: 8, detail: 192 },
+    { fps: 12, quality: 4, detail: 128 }
   ];
 
   getQuoted(m) {
     for (const candidate of [m.raw, m.fakeObj, m]) {
       if (candidate?.key?.id && candidate?.message) {
         return {
-          key: { ...candidate.key },
+          key: {
+            ...candidate.key,
+            remoteJid: candidate.key.remoteJid || m.chat
+          },
           message: candidate.message,
           participant:
             candidate.participant ||
@@ -180,7 +194,10 @@ class Sticker {
 
     if (m.key?.id && m.type && m.msg) {
       return {
-        key: { ...m.key },
+        key: {
+          ...m.key,
+          remoteJid: m.key.remoteJid || m.chat
+        },
         message: {
           [m.type]: m.msg
         },
@@ -204,7 +221,7 @@ class Sticker {
     }
 
     throw new StickerError(
-      'No se pudo identificar el mensaje original del comando.'
+      'No se pudo identificar el mensaje original.'
     );
   }
 
@@ -215,8 +232,14 @@ class Sticker {
       value => value.toLowerCase() === '-noaudio'
     );
 
+    const strongAudio = values.some(
+      value => value.toLowerCase() === '-st'
+    );
+
     const raw = values
-      .filter(value => value.toLowerCase() !== '-noaudio')
+      .filter(value =>
+        !['-noaudio', '-st'].includes(value.toLowerCase())
+      )
       .join(' ')
       .trim();
 
@@ -225,6 +248,7 @@ class Sticker {
     if (!raw) {
       return {
         noAudio,
+        strongAudio,
         meta: {
           packname: personality.name,
           author: personality.name,
@@ -239,6 +263,7 @@ class Sticker {
 
     return {
       noAudio,
+      strongAudio,
       meta: {
         packname: packname || personality.name,
         author,
@@ -387,7 +412,13 @@ class Sticker {
           throw new Error('Fotograma WebP inválido.');
         }
 
-        milliseconds += buffer.readUIntLE(start + 12, 3);
+        const duration = buffer.readUIntLE(start + 12, 3);
+
+        if (duration <= 0) {
+          throw new Error('Duración de fotograma inválida.');
+        }
+
+        milliseconds += duration;
         frames++;
       }
 
@@ -516,8 +547,8 @@ class Sticker {
     const json = Buffer.from(
       JSON.stringify({
         'sticker-pack-id': id,
-        'sticker-pack-name': String(packname),
-        'sticker-pack-publisher': String(author),
+        'sticker-pack-name': String(packname).slice(0, 128),
+        'sticker-pack-publisher': String(author).slice(0, 128),
         emojis: [String(emoji)]
       })
     );
@@ -555,7 +586,7 @@ class Sticker {
     try {
       await fs.writeFile(input, buffer);
 
-      for (const quality of [95, 85, 75, 60, 45, 30, 15]) {
+      for (const quality of [95, 85, 75, 60, 45, 30, 15, 5]) {
         try {
           await this.#ffmpeg([
             '-i', input,
@@ -602,7 +633,7 @@ class Sticker {
   async #toWebp(source, output, stage, meta) {
     const filters = [
       'setpts=PTS-STARTPTS',
-      `fps=${FPS}:round=near`,
+      `fps=${stage.fps}:round=near`,
       ...this.#geometry(stage.detail)
     ].join(',');
 
@@ -622,12 +653,12 @@ class Sticker {
           '-sn',
           '-dn',
           '-map_metadata', '-1',
-          '-vf', filters,
           '-t', String(MAX_SECONDS),
+          '-vf', filters,
           '-c:v', encoder,
           '-lossless', '0',
           '-quality', String(stage.quality),
-          '-compression_level', '6',
+          '-compression_level', '4',
           '-loop', '0',
           '-f', 'webp',
           output
@@ -652,7 +683,7 @@ class Sticker {
 
         if (
           info.milliseconds <= 0 ||
-          info.milliseconds > MAX_SECONDS * 1000 + 34
+          info.milliseconds > MAX_SECONDS * 1000 + 85
         ) {
           throw new Error('Duración inválida.');
         }
@@ -661,14 +692,17 @@ class Sticker {
           sticker,
           seconds: info.seconds,
           frames: info.frames,
-          fps: info.fps
+          fps: info.fps,
+          targetFps: stage.fps
         };
       } catch (err) {
         lastError = err;
       }
     }
 
-    throw lastError;
+    throw lastError || new Error(
+      'No se pudo generar la animación.'
+    );
   }
 
   #plans(raw, dir, info) {
@@ -731,9 +765,22 @@ class Sticker {
     ];
   }
 
+  #selectStages(duration) {
+    if (!duration || duration <= 8) {
+      return this.#stages;
+    }
+
+    if (duration <= 15) {
+      return this.#stages.slice(1);
+    }
+
+    return this.#stages.slice(3);
+  }
+
   async #fit(raw, dir, meta, info) {
     const output = path.join(dir, 'output.webp');
     const plans = this.#plans(raw, dir, info);
+    const stages = this.#selectStages(info.duration);
 
     let decoded = false;
     let lastError;
@@ -745,12 +792,19 @@ class Sticker {
         source = await plan.prepare();
       } catch (err) {
         lastError = err;
+
+        console.warn(
+          `[sticker2] ${plan.name}:`,
+          err.message
+        );
+
         continue;
       }
 
       let strategyWorked = false;
+      let consecutiveErrors = 0;
 
-      for (const stage of this.#stages) {
+      for (const stage of stages) {
         try {
           const result = await this.#toWebp(
             source,
@@ -761,10 +815,12 @@ class Sticker {
 
           decoded = true;
           strategyWorked = true;
+          consecutiveErrors = 0;
 
           console.log(
             `[sticker2] ${plan.name} | ` +
-            `${result.fps.toFixed(2)} FPS | ` +
+            `${stage.fps} FPS objetivo | ` +
+            `${result.fps.toFixed(2)} FPS WebP | ` +
             `${result.frames} frames | ` +
             `Q${stage.quality} | ` +
             `${result.seconds.toFixed(3)}s | ` +
@@ -776,13 +832,14 @@ class Sticker {
           }
         } catch (err) {
           lastError = err;
+          consecutiveErrors++;
 
           console.warn(
             `[sticker2] ${plan.name}:`,
             err.message
           );
 
-          if (!strategyWorked) {
+          if (!strategyWorked && consecutiveErrors >= 2) {
             break;
           }
         }
@@ -795,28 +852,104 @@ class Sticker {
 
     if (decoded) {
       throw new StickerError(
-        'El video supera el tamaño permitido manteniendo los 30 FPS. Prueba con un video más corto.'
+        'El video supera el tamaño permitido incluso a 12 FPS. Prueba con uno más corto.'
       );
     }
 
-    console.error('[sticker2]', lastError);
+    console.error('[sticker2] WebP:', lastError);
 
     throw new StickerError(
       'No se pudo procesar ese video.'
     );
   }
 
-  async #audio(raw, seconds, info, dir) {
+  async #validateAudio(file, seconds) {
+    await this.#assertFile(file);
+
+    const audio = await fs.readFile(file);
+
+    if (
+      audio.length < 100 ||
+      audio.toString('ascii', 0, 4) !== 'OggS' ||
+      !audio.includes(Buffer.from('OpusHead'))
+    ) {
+      throw new Error('Audio Ogg Opus inválido.');
+    }
+
+    let output;
+
+    try {
+      output = await this.#run(
+        'ffprobe',
+        [
+          '-v', 'error',
+          '-show_streams',
+          '-show_format',
+          '-of', 'json',
+          file
+        ],
+        30000
+      );
+    } catch {
+      return audio;
+    }
+
+    const data = JSON.parse(output);
+    const streams = data.streams || [];
+
+    const stream = streams.find(
+      item => item.codec_type === 'audio'
+    );
+
+    if (
+      stream?.codec_name !== 'opus' ||
+      Number(stream.sample_rate) !== 48000 ||
+      Number(stream.channels) !== 1
+    ) {
+      throw new Error('Formato de audio incompatible.');
+    }
+
+    const actual = this.#num(data.format?.duration);
+
+    if (
+      actual !== null &&
+      Math.abs(actual - seconds) > 0.15
+    ) {
+      throw new Error(
+        'La duración del audio no coincide con la animación.'
+      );
+    }
+
+    return audio;
+  }
+
+  async #audio(
+    raw,
+    seconds,
+    info,
+    dir,
+    strongAudio = false
+  ) {
     const output = path.join(dir, 'audio.ogg');
     const duration = seconds.toFixed(3);
 
-    const filters = [
+    const baseFilters = [
       `asetpts=PTS-(${info.vShift.toFixed(6)})/TB`,
       'aresample=48000:async=1000:first_pts=0',
       'apad',
       `atrim=duration=${duration}`,
       'asetpts=PTS-STARTPTS'
-    ].join(',');
+    ];
+
+    const audioFilters = strongAudio
+      ? [
+          [
+            ...baseFilters,
+            'loudnorm=I=-16:TP=-2:LRA=11'
+          ],
+          baseFilters
+        ]
+      : [baseFilters];
 
     const strategies = [
       {
@@ -826,6 +959,7 @@ class Sticker {
           '-b:a', '64k',
           '-vbr', 'on',
           '-application', 'audio',
+          '-compression_level', '10',
           '-frame_duration', '20'
         ]
       },
@@ -834,7 +968,8 @@ class Sticker {
         encoder: [
           '-c:a', 'libopus',
           '-b:a', '48k',
-          '-application', 'audio'
+          '-application', 'audio',
+          '-frame_duration', '20'
         ]
       },
       {
@@ -849,52 +984,56 @@ class Sticker {
 
     let lastError;
 
-    for (const strategy of strategies) {
-      try {
-        await this.#ffmpeg([
-          ...strategy.pre,
-          '-i', raw,
-          '-map', info.audioMap,
-          '-vn',
-          '-sn',
-          '-dn',
-          '-map_metadata', '-1',
-          '-af', filters,
-          '-t', duration,
-          '-ac', '1',
-          '-ar', '48000',
-          ...strategy.encoder,
-          '-f', 'ogg',
-          output
-        ]);
+    for (const filters of audioFilters) {
+      for (const strategy of strategies) {
+        try {
+          await fs.rm(output, {
+            force: true
+          }).catch(() => {});
 
-        await this.#assertFile(output);
+          await this.#ffmpeg([
+            ...strategy.pre,
+            '-i', raw,
+            '-map', info.audioMap,
+            '-vn',
+            '-sn',
+            '-dn',
+            '-map_metadata', '-1',
+            '-af', filters.join(','),
+            '-t', duration,
+            '-ac', '1',
+            '-ar', '48000',
+            ...strategy.encoder,
+            '-f', 'ogg',
+            output
+          ]);
 
-        const audio = await fs.readFile(output);
+          return await this.#validateAudio(
+            output,
+            seconds
+          );
+        } catch (err) {
+          lastError = err;
 
-        if (
-          audio.length < 100 ||
-          audio.toString('ascii', 0, 4) !== 'OggS' ||
-          !audio.includes(Buffer.from('OpusHead'))
-        ) {
-          throw new Error('Audio Opus inválido.');
+          console.warn(
+            '[sticker2] Audio:',
+            err.message
+          );
         }
-
-        return audio;
-      } catch (err) {
-        lastError = err;
-
-        console.warn(
-          '[sticker2] Audio:',
-          err.message
-        );
       }
     }
 
-    throw lastError;
+    throw lastError || new Error(
+      'No se pudo extraer el audio.'
+    );
   }
 
-  async fromVideo(buffer, meta, includeAudio) {
+  async fromVideo(
+    buffer,
+    meta,
+    includeAudio,
+    strongAudio = false
+  ) {
     const dir = await fs.mkdtemp(
       path.join(os.tmpdir(), 'sticker2-video-')
     );
@@ -936,7 +1075,8 @@ class Sticker {
             raw,
             result.seconds,
             info,
-            dir
+            dir,
+            strongAudio
           );
         } catch (err) {
           console.warn(
@@ -1041,7 +1181,8 @@ class Sticker {
       }
     );
 
-    const quotedSticker = generated.message?.stickerMessage;
+    const quotedSticker =
+      generated.message?.stickerMessage;
 
     if (!quotedSticker?.contextInfo?.stanzaId) {
       throw new Error(
@@ -1078,7 +1219,7 @@ class Sticker {
       decoded.stickerMessage
     ) {
       throw new Error(
-        'No se pudo serializar el AudioSticker con su cita.'
+        'No se pudo serializar el sticker con audio y cita.'
       );
     }
 
