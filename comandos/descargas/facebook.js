@@ -11,7 +11,7 @@ const sendAlbum = async (sock, jid, items, quoted) => {
 
 export default {
   name: 'facebook',
-  aliases: ['fb', 'fbdl'],
+  aliases: ['fb', 'fbdl', 'facebook'],
   description: 'Descarga videos y fotos de Facebook en calidad HD o SD.',
   async execute(m, { personality, bot, args, text, prefix }) {
     const url = args.find(a => /(facebook\.com|fb\.watch|fb\.me)/i.test(a)) || (text || '').trim();
