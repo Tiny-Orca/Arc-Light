@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from 'crypto';
+import { AIRich, Toolkit } from 'bugleys';
+import sharp from 'sharp';
 
 const section = primitive => ({
   __typename: 'GenAIUnifiedResponseSection',
@@ -55,6 +57,7 @@ class LiveSteps {
         deviceListMetadata: {},
         deviceListMetadataVersion: 2,
         botMetadata: {
+          verificationMetadata: AIRich.generateVerificationMetadata(),
           botResponseId: this.botResponseId,
           ...metadata,
         },
@@ -65,10 +68,10 @@ class LiveSteps {
             messageType: 1,
             unifiedResponse: { data },
             contextInfo: {
-              forwardingScore: 3,
+              forwardingScore: 1,
               isForwarded: true,
               forwardedAiBotMessageInfo: {
-                botJid: '259786046210223@bot',
+                botJid: '867051314767696@bot',
               },
               forwardOrigin: 4,
               botMessageSharingInfo: {
@@ -206,27 +209,64 @@ class LiveSteps {
       `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`;
 
     try {
+      let imageUrl = thumbnail;
+      let width = 480;
+      let height = 360;
+
       const response = await fetch(thumbnail, {
         signal: AbortSignal.timeout(15000),
       });
 
-      if (!response.ok) {
-        throw new Error(`Miniatura respondió ${response.status}`);
+      if (response.ok) {
+        const rawImage = Buffer.from(await response.arrayBuffer());
+
+        if (rawImage.length) {
+          let uploadBuffer = rawImage;
+
+          try {
+            const img = sharp(rawImage);
+            const meta = await img.metadata();
+
+            if (meta.width && meta.height) {
+              width = meta.width;
+              height = meta.height;
+            }
+
+            uploadBuffer = await img.png().toBuffer();
+          } catch {}
+
+          try {
+            const uploadedUrl = await Toolkit.toUrl(
+              this.sock,
+              uploadBuffer,
+              'image'
+            );
+
+            if (uploadedUrl) {
+              imageUrl = uploadedUrl;
+            }
+          } catch {}
+        }
       }
 
-      const image = Buffer.from(await response.arrayBuffer());
+      const rich = new AIRich(this.sock);
 
-      if (!image.length) {
-        throw new Error('La miniatura está vacía.');
-      }
-
-      await this.sock.sendMessage(this.chat, {
-        image,
-        caption,
-        edit: this.key,
+      rich.addImage(imageUrl, {
+        width,
+        height,
+        status: 'READY',
       });
 
+      rich.addText(caption, {
+        hyperlink: false,
+        citation: false,
+        latex: false,
+      });
+
+      await rich.sendEdit(this.chat, this.messageId);
+
       this.finished = true;
+      this.lastEditAt = Date.now();
 
       return true;
     } catch (error) {
