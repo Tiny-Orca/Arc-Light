@@ -1,3 +1,11 @@
+/* Hola, Dejare esto para las proximas personalidades por si me olvido.
+greetings: {
+  madrugada: '🌇 Disfruta la buena vista, Por cierto ¿Porque tan temprano?',
+  manana: '🌅 Hola buenos días',
+  tarde: '🌁 Hasta ahora, Como va tu día?',
+  noche: '🌌 Este día debe ser muy cansado, Ve a descansar.',
+}, */
+
 import { readFile } from 'node:fs/promises';
 import config from '../config.js';
 
