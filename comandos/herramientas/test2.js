@@ -11,14 +11,14 @@ import {
 } from 'bugleys';
 import config from '../../config.js';
 
-const MAX_SECONDS = 25;
+const MAX_SECONDS = 15;
 const MAX_BYTES = 850 * 1024;
 const AUDIO_MIME = 'audio/ogg; codecs=opus';
 
 export default {
   name: 's2',
   aliases: ['sticker2'],
-  description: 'Crea stickers animados de hasta 25 segundos con audio y FPS adaptativos.',
+  description: 'Crea stickers animados con audio reforzado de hasta 15 segundos.',
 
   async execute(m, { personality, bot, args, prefix }) {
     const target = m.quoted || m;
@@ -28,15 +28,13 @@ export default {
 
     if (!isImage && !isVideo && !isSticker) {
       return m.reply(
-        `> ${personality.emoji('🌳')} Responde o envía una imagen, video de hasta 25 segundos o sticker.\n\n` +
-        `> *${prefix}s2 -st* Audio reforzado.\n` +
-        `> *${prefix}s2 -noaudio* Sin audio.`
+        `> ${personality.emoji('🌳')} Responde o envía una imagen, video de hasta 15 segundos o sticker. Usa *${prefix}s2 -noaudio* para eliminar el audio.`
       );
     }
 
     if (isVideo && Number(target.msg?.seconds || 0) > MAX_SECONDS) {
       return m.reply(
-        `> ${personality.emoji('🌳')} El video no debe durar más de *25 segundos*.`
+        `> ${personality.emoji('🌳')} El video no debe durar más de *15 segundos*.`
       );
     }
 
@@ -51,20 +49,16 @@ export default {
     const stk = new Sticker();
 
     try {
-      const { noAudio, strongAudio, meta } = stk.parseArgs(
-        args,
-        personality
-      );
-
+      const { noAudio, meta } = stk.parseArgs(args, personality);
       const sock = bot.sock;
       const quoted = stk.getQuoted(m);
-      const data = await target.download();
+      const downloaded = await target.download();
 
-      if (!data?.length) {
+      if (!downloaded?.length) {
         throw new StickerError('No se pudo descargar el archivo.');
       }
 
-      const buffer = Buffer.from(data);
+      const buffer = Buffer.from(downloaded);
 
       if (isImage) {
         const sticker = await stk.fromImage(buffer, meta);
@@ -89,8 +83,7 @@ export default {
         const video = await stk.fromVideo(
           buffer,
           meta,
-          !noAudio && !target.msg?.gifPlayback,
-          strongAudio
+          !noAudio && !target.msg?.gifPlayback
         );
 
         let sent = false;
@@ -154,26 +147,60 @@ class Sticker {
   #tolerant = [
     '-fflags', '+genpts+discardcorrupt',
     '-err_detect', 'ignore_err',
-    '-analyzeduration', '50M',
-    '-probesize', '50M'
+    '-analyzeduration', '20M',
+    '-probesize', '20M'
   ];
 
   #stages = [
-    { fps: 30, quality: 80, detail: 512 },
-    { fps: 30, quality: 60, detail: 512 },
-    { fps: 25, quality: 65, detail: 512 },
-    { fps: 24, quality: 55, detail: 512 },
-    { fps: 20, quality: 55, detail: 512 },
-    { fps: 18, quality: 45, detail: 512 },
-    { fps: 15, quality: 45, detail: 512 },
-    { fps: 12, quality: 45, detail: 512 },
-    { fps: 12, quality: 35, detail: 448 },
-    { fps: 12, quality: 25, detail: 384 },
-    { fps: 12, quality: 18, detail: 320 },
-    { fps: 12, quality: 12, detail: 256 },
-    { fps: 12, quality: 8, detail: 192 },
-    { fps: 12, quality: 4, detail: 128 }
+    { fps: 30, quality: 75, detail: 512 },
+    { fps: 24, quality: 60, detail: 512 },
+    { fps: 20, quality: 50, detail: 512 },
+    { fps: 15, quality: 40, detail: 448 },
+    { fps: 12, quality: 30, detail: 384 },
+    { fps: 12, quality: 18, detail: 256 },
+    { fps: 12, quality: 8, detail: 128 }
   ];
+
+  parseArgs(args = [], personality) {
+    const values = args.map(String);
+
+    const noAudio = values.some(
+      value => value.toLowerCase() === '-noaudio'
+    );
+
+    const raw = values
+      .filter(value =>
+        !['-noaudio', '-st'].includes(value.toLowerCase())
+      )
+      .join(' ')
+      .trim();
+
+    const emoji = personality.emoji('✨');
+
+    if (!raw) {
+      return {
+        noAudio,
+        meta: {
+          packname: personality.name,
+          author: personality.name,
+          emoji
+        }
+      };
+    }
+
+    const [packname, author = ''] = raw
+      .split('|')
+      .map(value => value.trim());
+
+    return {
+      noAudio,
+      meta: {
+        packname: packname || personality.name,
+        author,
+        emoji
+      }
+    };
+  }
 
   getQuoted(m) {
     for (const candidate of [m.raw, m.fakeObj, m]) {
@@ -225,53 +252,6 @@ class Sticker {
     );
   }
 
-  parseArgs(args = [], personality) {
-    const values = args.map(String);
-
-    const noAudio = values.some(
-      value => value.toLowerCase() === '-noaudio'
-    );
-
-    const strongAudio = values.some(
-      value => value.toLowerCase() === '-st'
-    );
-
-    const raw = values
-      .filter(value =>
-        !['-noaudio', '-st'].includes(value.toLowerCase())
-      )
-      .join(' ')
-      .trim();
-
-    const emoji = personality.emoji('✨');
-
-    if (!raw) {
-      return {
-        noAudio,
-        strongAudio,
-        meta: {
-          packname: personality.name,
-          author: personality.name,
-          emoji
-        }
-      };
-    }
-
-    const [packname, author = ''] = raw
-      .split('|')
-      .map(value => value.trim());
-
-    return {
-      noAudio,
-      strongAudio,
-      meta: {
-        packname: packname || personality.name,
-        author,
-        emoji
-      }
-    };
-  }
-
   #num(value) {
     if (
       value === undefined ||
@@ -287,7 +267,7 @@ class Sticker {
     return Number.isFinite(number) ? number : null;
   }
 
-  async #run(command, args, timeout = 120000) {
+  async #run(command, args, timeout = 60000) {
     return new Promise((resolve, reject) => {
       const proc = spawn(command, args, {
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -328,7 +308,7 @@ class Sticker {
           : signal || code;
 
         const error = new Error(
-          `${command}: ${reason}\n${stderr.slice(-2000)}`
+          `${command}: ${reason}\n${stderr.slice(-1500)}`
         );
 
         error.stderr = stderr;
@@ -338,7 +318,7 @@ class Sticker {
     });
   }
 
-  #ffmpeg(args, timeout = 180000) {
+  #ffmpeg(args, timeout = 60000) {
     return this.#run(
       'ffmpeg',
       [
@@ -449,7 +429,7 @@ class Sticker {
           '-of', 'json',
           file
         ],
-        30000
+        15000
       );
 
       const data = JSON.parse(output);
@@ -485,9 +465,7 @@ class Sticker {
         duration,
         vShift: videoStart - fileStart
       };
-    } catch (err) {
-      console.warn('[sticker2] ffprobe:', err.message);
-
+    } catch {
       return {
         ok: false,
         hasVideo: true,
@@ -500,7 +478,7 @@ class Sticker {
     }
   }
 
-  #scale(size, flags = 'bicubic') {
+  #scale(size, flags = 'bilinear') {
     return [
       `scale=w='max(2,2*trunc(if(gte(dar,1),${size},${size}*dar)/2))'`,
       `h='max(2,2*trunc(if(gte(dar,1),${size}/dar,${size})/2))'`,
@@ -510,13 +488,13 @@ class Sticker {
 
   #geometry(detail = 512) {
     const filters = [
-      this.#scale(detail, 'lanczos'),
+      this.#scale(detail),
       'setsar=1'
     ];
 
     if (detail < 512) {
       filters.push(
-        this.#scale(512, 'bicubic'),
+        this.#scale(512),
         'setsar=1'
       );
     }
@@ -586,7 +564,7 @@ class Sticker {
     try {
       await fs.writeFile(input, buffer);
 
-      for (const quality of [95, 85, 75, 60, 45, 30, 15, 5]) {
+      for (const quality of [85, 65, 40, 20, 5]) {
         try {
           await this.#ffmpeg([
             '-i', input,
@@ -599,7 +577,7 @@ class Sticker {
             '-c:v', 'libwebp',
             '-lossless', '0',
             '-quality', String(quality),
-            '-compression_level', '6',
+            '-compression_level', '3',
             '-f', 'webp',
             output
           ]);
@@ -630,79 +608,74 @@ class Sticker {
     }
   }
 
-  async #toWebp(source, output, stage, meta) {
+  async #toWebp(source, output, stage, encoder) {
     const filters = [
       'setpts=PTS-STARTPTS',
       `fps=${stage.fps}:round=near`,
       ...this.#geometry(stage.detail)
     ].join(',');
 
-    let lastError;
+    await fs.rm(output, {
+      force: true
+    }).catch(() => {});
 
-    for (const encoder of ['libwebp_anim', 'libwebp']) {
-      try {
-        await fs.rm(output, {
-          force: true
-        }).catch(() => {});
+    await this.#ffmpeg([
+      ...source.pre,
+      '-i', source.file,
+      '-map', source.map,
+      '-an',
+      '-sn',
+      '-dn',
+      '-map_metadata', '-1',
+      '-t', String(MAX_SECONDS),
+      '-vf', filters,
+      '-c:v', encoder,
+      '-lossless', '0',
+      '-quality', String(stage.quality),
+      '-compression_level', '2',
+      '-loop', '0',
+      '-f', 'webp',
+      output
+    ]);
 
-        await this.#ffmpeg([
-          ...source.pre,
-          '-i', source.file,
-          '-map', source.map,
-          '-an',
-          '-sn',
-          '-dn',
-          '-map_metadata', '-1',
-          '-t', String(MAX_SECONDS),
-          '-vf', filters,
-          '-c:v', encoder,
-          '-lossless', '0',
-          '-quality', String(stage.quality),
-          '-compression_level', '4',
-          '-loop', '0',
-          '-f', 'webp',
-          output
-        ]);
+    await this.#assertFile(output);
 
-        await this.#assertFile(output);
+    const sticker = await fs.readFile(output);
+    const info = this.inspectWebp(sticker);
 
-        const sticker = await this.addExif(
-          await fs.readFile(output),
-          meta
-        );
-
-        const info = this.inspectWebp(sticker);
-
-        if (!info.animated) {
-          throw new Error('El resultado no contiene animación.');
-        }
-
-        if (info.width !== 512 || info.height !== 512) {
-          throw new Error('Resolución inválida.');
-        }
-
-        if (
-          info.milliseconds <= 0 ||
-          info.milliseconds > MAX_SECONDS * 1000 + 85
-        ) {
-          throw new Error('Duración inválida.');
-        }
-
-        return {
-          sticker,
-          seconds: info.seconds,
-          frames: info.frames,
-          fps: info.fps,
-          targetFps: stage.fps
-        };
-      } catch (err) {
-        lastError = err;
-      }
+    if (!info.animated) {
+      throw new Error('El resultado no contiene animación.');
     }
 
-    throw lastError || new Error(
-      'No se pudo generar la animación.'
-    );
+    if (info.width !== 512 || info.height !== 512) {
+      throw new Error('Resolución WebP inválida.');
+    }
+
+    if (
+      info.milliseconds <= 0 ||
+      info.milliseconds > MAX_SECONDS * 1000 + 85
+    ) {
+      throw new Error('Duración WebP inválida.');
+    }
+
+    return {
+      sticker,
+      seconds: info.seconds,
+      frames: info.frames,
+      fps: info.fps
+    };
+  }
+
+  #selectStages(duration) {
+    if (!duration || duration <= 4) {
+      return this.#stages;
+    }
+
+    if (duration <= 8) {
+      return this.#stages.slice(1);
+    }
+
+    return this.#stages.slice(2);
   }
 
   #plans(raw, dir, info) {
@@ -717,14 +690,6 @@ class Sticker {
       },
       {
         name: 'tolerante',
-        prepare: async () => ({
-          file: raw,
-          map: info.videoMap,
-          pre: this.#tolerant
-        })
-      },
-      {
-        name: 'un hilo',
         prepare: async () => ({
           file: raw,
           map: info.videoMap,
@@ -747,11 +712,10 @@ class Sticker {
             '-an',
             '-sn',
             '-dn',
-            '-map_metadata', '-1',
             '-avoid_negative_ts', 'make_zero',
             '-f', 'matroska',
             file
-          ]);
+          ], 30000);
 
           await this.#assertFile(file);
 
@@ -765,25 +729,14 @@ class Sticker {
     ];
   }
 
-  #selectStages(duration) {
-    if (!duration || duration <= 8) {
-      return this.#stages;
-    }
-
-    if (duration <= 15) {
-      return this.#stages.slice(1);
-    }
-
-    return this.#stages.slice(3);
-  }
-
   async #fit(raw, dir, meta, info) {
     const output = path.join(dir, 'output.webp');
-    const plans = this.#plans(raw, dir, info);
     const stages = this.#selectStages(info.duration);
+    const plans = this.#plans(raw, dir, info);
 
-    let decoded = false;
+    let encoder = 'libwebp_anim';
     let lastError;
+    let decoded = false;
 
     for (const plan of plans) {
       let source;
@@ -792,54 +745,81 @@ class Sticker {
         source = await plan.prepare();
       } catch (err) {
         lastError = err;
-
-        console.warn(
-          `[sticker2] ${plan.name}:`,
-          err.message
-        );
-
         continue;
       }
 
       let strategyWorked = false;
-      let consecutiveErrors = 0;
 
-      for (const stage of stages) {
+      for (let index = 0; index < stages.length; index++) {
+        const stage = stages[index];
+
         try {
-          const result = await this.#toWebp(
-            source,
-            output,
-            stage,
-            meta
-          );
+          let result;
+
+          try {
+            result = await this.#toWebp(
+              source,
+              output,
+              stage,
+              encoder
+            );
+          } catch (err) {
+            if (
+              encoder === 'libwebp_anim' &&
+              /unknown encoder|encoder not found/i.test(err.message)
+            ) {
+              encoder = 'libwebp';
+
+              result = await this.#toWebp(
+                source,
+                output,
+                stage,
+                encoder
+              );
+            } else {
+              throw err;
+            }
+          }
 
           decoded = true;
           strategyWorked = true;
-          consecutiveErrors = 0;
 
           console.log(
             `[sticker2] ${plan.name} | ` +
-            `${stage.fps} FPS objetivo | ` +
-            `${result.fps.toFixed(2)} FPS WebP | ` +
-            `${result.frames} frames | ` +
+            `${stage.fps} FPS | ` +
             `Q${stage.quality} | ` +
             `${result.seconds.toFixed(3)}s | ` +
-            `${(result.sticker.length / 1024).toFixed(2)} KiB`
+            `${(result.sticker.length / 1024).toFixed(1)} KiB`
           );
 
           if (result.sticker.length <= MAX_BYTES) {
-            return result;
+            const sticker = await this.addExif(
+              result.sticker,
+              meta
+            );
+
+            if (sticker.length <= MAX_BYTES) {
+              return {
+                ...result,
+                sticker
+              };
+            }
+          }
+
+          const ratio = result.sticker.length / MAX_BYTES;
+
+          if (ratio > 2.5 && index < stages.length - 2) {
+            index++;
           }
         } catch (err) {
           lastError = err;
-          consecutiveErrors++;
 
           console.warn(
             `[sticker2] ${plan.name}:`,
             err.message
           );
 
-          if (!strategyWorked && consecutiveErrors >= 2) {
+          if (!strategyWorked) {
             break;
           }
         }
@@ -852,7 +832,7 @@ class Sticker {
 
     if (decoded) {
       throw new StickerError(
-        'El video supera el tamaño permitido incluso a 12 FPS. Prueba con uno más corto.'
+        'El video es demasiado complejo para crear un sticker. Prueba con uno más corto.'
       );
     }
 
@@ -863,117 +843,50 @@ class Sticker {
     );
   }
 
-  async #validateAudio(file, seconds) {
-    await this.#assertFile(file);
-
-    const audio = await fs.readFile(file);
-
-    if (
-      audio.length < 100 ||
-      audio.toString('ascii', 0, 4) !== 'OggS' ||
-      !audio.includes(Buffer.from('OpusHead'))
-    ) {
-      throw new Error('Audio Ogg Opus inválido.');
-    }
-
-    let output;
-
-    try {
-      output = await this.#run(
-        'ffprobe',
-        [
-          '-v', 'error',
-          '-show_streams',
-          '-show_format',
-          '-of', 'json',
-          file
-        ],
-        30000
-      );
-    } catch {
-      return audio;
-    }
-
-    const data = JSON.parse(output);
-    const streams = data.streams || [];
-
-    const stream = streams.find(
-      item => item.codec_type === 'audio'
-    );
-
-    if (
-      stream?.codec_name !== 'opus' ||
-      Number(stream.sample_rate) !== 48000 ||
-      Number(stream.channels) !== 1
-    ) {
-      throw new Error('Formato de audio incompatible.');
-    }
-
-    const actual = this.#num(data.format?.duration);
-
-    if (
-      actual !== null &&
-      Math.abs(actual - seconds) > 0.15
-    ) {
-      throw new Error(
-        'La duración del audio no coincide con la animación.'
-      );
-    }
-
-    return audio;
-  }
-
-  async #audio(
-    raw,
-    seconds,
-    info,
-    dir,
-    strongAudio = false
-  ) {
+  async #audio(raw, seconds, info, dir) {
     const output = path.join(dir, 'audio.ogg');
     const duration = seconds.toFixed(3);
 
-    const baseFilters = [
+    const filters = [
       `asetpts=PTS-(${info.vShift.toFixed(6)})/TB`,
       'aresample=48000:async=1000:first_pts=0',
+      'aformat=channel_layouts=mono',
       'apad',
       `atrim=duration=${duration}`,
-      'asetpts=PTS-STARTPTS'
+      'asetpts=PTS-STARTPTS',
+      'volume=6dB',
+      'alimiter=limit=0.8:level=false:latency=true'
     ];
-
-    const audioFilters = strongAudio
-      ? [
-          [
-            ...baseFilters,
-            'loudnorm=I=-16:TP=-2:LRA=11'
-          ],
-          baseFilters
-        ]
-      : [baseFilters];
 
     const strategies = [
       {
         pre: [],
-        encoder: [
-          '-c:a', 'libopus',
-          '-b:a', '64k',
-          '-vbr', 'on',
-          '-application', 'audio',
-          '-compression_level', '10',
-          '-frame_duration', '20'
-        ]
-      },
-      {
-        pre: this.#tolerant,
+        filters,
         encoder: [
           '-c:a', 'libopus',
           '-b:a', '48k',
+          '-vbr', 'on',
           '-application', 'audio',
+          '-compression_level', '3',
           '-frame_duration', '20'
         ]
       },
       {
         pre: this.#tolerant,
+        filters: filters.map(
+          value => value.replace(':latency=true', '')
+        ),
+        encoder: [
+          '-c:a', 'libopus',
+          '-b:a', '48k',
+          '-compression_level', '3'
+        ]
+      },
+      {
+        pre: this.#tolerant,
+        filters: filters.map(
+          value => value.replace(':latency=true', '')
+        ),
         encoder: [
           '-c:a', 'opus',
           '-strict', '-2',
@@ -984,41 +897,56 @@ class Sticker {
 
     let lastError;
 
-    for (const filters of audioFilters) {
-      for (const strategy of strategies) {
-        try {
-          await fs.rm(output, {
-            force: true
-          }).catch(() => {});
+    for (const strategy of strategies) {
+      try {
+        await fs.rm(output, {
+          force: true
+        }).catch(() => {});
 
-          await this.#ffmpeg([
-            ...strategy.pre,
-            '-i', raw,
-            '-map', info.audioMap,
-            '-vn',
-            '-sn',
-            '-dn',
-            '-map_metadata', '-1',
-            '-af', filters.join(','),
-            '-t', duration,
-            '-ac', '1',
-            '-ar', '48000',
-            ...strategy.encoder,
-            '-f', 'ogg',
-            output
-          ]);
+        await this.#ffmpeg([
+          ...strategy.pre,
+          '-i', raw,
+          '-map', info.audioMap,
+          '-vn',
+          '-sn',
+          '-dn',
+          '-map_metadata', '-1',
+          '-af', strategy.filters.join(','),
+          '-t', duration,
+          '-ac', '1',
+          '-ar', '48000',
+          ...strategy.encoder,
+          '-f', 'ogg',
+          output
+        ], 30000);
 
-          return await this.#validateAudio(
-            output,
-            seconds
-          );
-        } catch (err) {
-          lastError = err;
+        await this.#assertFile(output);
 
-          console.warn(
-            '[sticker2] Audio:',
-            err.message
-          );
+        const audio = await fs.readFile(output);
+
+        if (
+          audio.length < 100 ||
+          audio.toString('ascii', 0, 4) !== 'OggS' ||
+          !audio.includes(Buffer.from('OpusHead'))
+        ) {
+          throw new Error('Audio Opus inválido.');
+        }
+
+        return audio;
+      } catch (err) {
+        lastError = err;
+
+        console.warn(
+          '[sticker2] Audio:',
+          err.message
+        );
+
+        if (
+          /matches no streams|does not contain any stream/i.test(
+            err.stderr || err.message
+          )
+        ) {
+          return null;
         }
       }
     }
@@ -1028,12 +956,7 @@ class Sticker {
     );
   }
 
-  async fromVideo(
-    buffer,
-    meta,
-    includeAudio,
-    strongAudio = false
-  ) {
+  async fromVideo(buffer, meta, includeAudio) {
     const dir = await fs.mkdtemp(
       path.join(os.tmpdir(), 'sticker2-video-')
     );
@@ -1056,7 +979,7 @@ class Sticker {
         info.duration > MAX_SECONDS + 0.05
       ) {
         throw new StickerError(
-          'El video no debe durar más de 25 segundos.'
+          'El video no debe durar más de 15 segundos.'
         );
       }
 
@@ -1075,8 +998,7 @@ class Sticker {
             raw,
             result.seconds,
             info,
-            dir,
-            strongAudio
+            dir
           );
         } catch (err) {
           console.warn(
