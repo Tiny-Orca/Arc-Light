@@ -847,24 +847,35 @@ class Sticker {
     const output = path.join(dir, 'audio.ogg');
     const duration = seconds.toFixed(3);
 
-    const filters = [
+    const baseFilters = [
       `asetpts=PTS-(${info.vShift.toFixed(6)})/TB`,
       'aresample=48000:async=1000:first_pts=0',
       'aformat=channel_layouts=mono',
       'apad',
       `atrim=duration=${duration}`,
-      'asetpts=PTS-STARTPTS',
-      'volume=6dB',
-      'alimiter=limit=0.8:level=false:latency=true'
+      'asetpts=PTS-STARTPTS'
     ];
+
+    const compressor =
+      'acompressor=mode=upward:threshold=0.125:ratio=3:attack=8:release=120:makeup=2:detection=rms';
+
+    const limiter =
+      'alimiter=limit=0.8:level=false:latency=true';
+
+    const fallbackLimiter =
+      'alimiter=limit=0.8:level=false';
 
     const strategies = [
       {
         pre: [],
-        filters,
+        filters: [
+          ...baseFilters,
+          compressor,
+          limiter
+        ],
         encoder: [
           '-c:a', 'libopus',
-          '-b:a', '48k',
+          '-b:a', '64k',
           '-vbr', 'on',
           '-application', 'audio',
           '-compression_level', '3',
@@ -873,9 +884,25 @@ class Sticker {
       },
       {
         pre: this.#tolerant,
-        filters: filters.map(
-          value => value.replace(':latency=true', '')
-        ),
+        filters: [
+          ...baseFilters,
+          compressor,
+          fallbackLimiter
+        ],
+        encoder: [
+          '-c:a', 'libopus',
+          '-b:a', '48k',
+          '-application', 'audio',
+          '-compression_level', '3'
+        ]
+      },
+      {
+        pre: this.#tolerant,
+        filters: [
+          ...baseFilters,
+          'acompressor=threshold=0.125:ratio=3:attack=8:release=120:makeup=2',
+          fallbackLimiter
+        ],
         encoder: [
           '-c:a', 'libopus',
           '-b:a', '48k',
@@ -884,9 +911,11 @@ class Sticker {
       },
       {
         pre: this.#tolerant,
-        filters: filters.map(
-          value => value.replace(':latency=true', '')
-        ),
+        filters: [
+          ...baseFilters,
+          'volume=6dB',
+          fallbackLimiter
+        ],
         encoder: [
           '-c:a', 'opus',
           '-strict', '-2',
@@ -897,7 +926,9 @@ class Sticker {
 
     let lastError;
 
-    for (const strategy of strategies) {
+    for (let index = 0; index < strategies.length; index++) {
+      const strategy = strategies[index];
+
       try {
         await fs.rm(output, {
           force: true
@@ -932,12 +963,19 @@ class Sticker {
           throw new Error('Audio Opus inválido.');
         }
 
+        console.log(
+          `[sticker2] Audio procesado | ` +
+          `Estrategia ${index + 1} | ` +
+          `${duration}s | ` +
+          `${(audio.length / 1024).toFixed(1)} KiB`
+        );
+
         return audio;
       } catch (err) {
         lastError = err;
 
         console.warn(
-          '[sticker2] Audio:',
+          `[sticker2] Audio estrategia ${index + 1}:`,
           err.message
         );
 
