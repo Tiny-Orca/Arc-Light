@@ -28,7 +28,6 @@ export default {
         data.duracion && `\`Duración:\` ${data.duracion}`,
         data.calidad && `\`Calidad:\` ${data.calidad}`,
         data.estadisticas?.vistas && `\`Vistas:\` ${data.estadisticas.vistas}`,
-        `\`Enlace:\` ${data.enlace}`,
       ].filter(Boolean).join('\n');
       if (data.tipo === 'video') {
         await m.reply({ video: { url: data.url }, fileName: data.archivo, caption });
