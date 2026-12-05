@@ -38,7 +38,6 @@ export default {
           try {
             await stk.sendAudioSticker(bot.sock, m.chat, video.audio, video.sticker);
           } catch (err) {
-            // Degradación elegante: si el envío con audio falla, se manda el sticker mudo.
             console.warn('[sticker] audioStickerMessage falló, se envía sin audio:', err.message);
             await m.reply({ sticker: video.sticker });
             await m.reply(`> ⚠️ No se pudo enviar el audio del sticker (${err.message}). Se envió sin audio.`);
@@ -56,7 +55,6 @@ export default {
   },
 };
 
-/** Errores "definitivos" (archivo inválido, demasiado pesado…): no tiene sentido reintentar otra estrategia. */
 class StickerError extends Error {}
 
 class Sticker {
@@ -64,11 +62,8 @@ class Sticker {
   #maxBytes = 850 * 1024;
   #exifHeader = Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
 
-  // Flags de entrada para videos "sucios" (timestamps rotos, paquetes corruptos, moov raro…).
   #tolerant = ['-fflags', '+genpts+discardcorrupt', '-err_detect', 'ignore_err', '-analyzeduration', '100M', '-probesize', '100M'];
 
-  // Cada etapa usa un periodo de frame en milisegundos ENTEROS (WebP guarda la duración por frame en ms;
-  // con 14 o 18 fps el redondeo acumulaba deriva respecto al audio). 50ms=20fps, 60ms≈16.7fps, 70ms≈14.3fps…
   #stages = [
     { period: 50, quality: 70, size: 512 },
     { period: 50, quality: 50, size: 512 },
@@ -88,7 +83,6 @@ class Sticker {
     return { noAudio, meta: { packname: p, author: a, emoji } };
   }
 
-  // ───────────────────────────── utilidades ─────────────────────────────
 
   #tail(stderr) {
     const lines = stderr.split(/\r?\n|\r/).map(l => l.trim()).filter(l => l && !/^(frame|size)=/.test(l));
@@ -144,7 +138,6 @@ class Sticker {
     return d ? n / d : (n || null);
   }
 
-  /** Suma las duraciones reales (ms) de los frames ANMF de un WebP animado. 0 si no es animado. */
   #webpSeconds(buf) {
     if (buf.length < 12 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') return 0;
     let off = 12;
@@ -158,7 +151,6 @@ class Sticker {
     return ms / 1000;
   }
 
-  /** Lee streams/formato sin depender de que ffprobe conozca la duración (webm, videos de WhatsApp sin metadata…). */
   async #probe(file, tolerant = false) {
     const out = await this.#run('ffprobe', [
       '-v', 'error', ...(tolerant ? this.#tolerant : []),
@@ -198,7 +190,6 @@ class Sticker {
     return img.save(null);
   }
 
-  // ───────────────────────────── imagen ─────────────────────────────
 
   async fromImage(buf, meta) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'arc-sticker-'));
@@ -214,13 +205,7 @@ class Sticker {
     }
   }
 
-  // ───────────────────────────── video ─────────────────────────────
 
-  /**
-   * Estrategia 3: reconstruye el video a un contenedor limpio SIN libx264 (MJPEG + PCM en NUT).
-   * Se conservan los timestamps originales (no se hace setpts) para que la relación audio/video no cambie;
-   * después se vuelve a sondear el archivo resultante.
-   */
   async #rebuild(raw, dir, info) {
     const clean = path.join(dir, 'clean.nut');
     await this.#ffmpeg([
@@ -255,7 +240,6 @@ class Sticker {
     await this.#assertFile(out, 'el WebP');
   }
 
-  /** Baja calidad/fps/tamaño por etapas hasta entrar en el límite de bytes. */
   async #fit(src, dir, meta) {
     const out = path.join(dir, `output-${src.name}.webp`);
     for (const stage of this.#stages) {
@@ -266,12 +250,6 @@ class Sticker {
     throw new StickerError('El video es demasiado complejo para crear un sticker dentro del límite de tamaño. Prueba con un video más corto.');
   }
 
-  /**
-   * Audio con la MISMA línea de tiempo que el sticker:
-   *  - se desplaza con el mismo origen que el video (inicio del stream de video),
-   *  - aresample first_pts=0 rellena de silencio si el audio empieza tarde o recorta si empieza antes,
-   *  - se fija a la duración REAL del WebP (suma de ANMF) para que audio y animación se repitan juntos.
-   */
   async #audio(src, seconds, dir) {
     const out = path.join(dir, 'audio.ogg');
     const shift = Math.max(0, src.info.vStart - src.info.fileStart).toFixed(6);
@@ -314,7 +292,6 @@ class Sticker {
       }
       if (info.duration && info.duration > this.#maxSec + 1) throw new StickerError('El video no debe durar más de 15 segundos.');
 
-      // Estrategias de entrada: directa → tolerante → reconstruida. La primera que produzca un WebP válido gana.
       const plans = [
         async () => ({ name: 'directo', file: raw, pre: [], info }),
         async () => ({ name: 'tolerante', file: raw, pre: this.#tolerant, info }),
@@ -358,7 +335,6 @@ class Sticker {
     }
   }
 
-  // ───────────────────────────── sticker con audio ─────────────────────────────
 
   #mediaInfo(media) {
     const { url, directPath, mediaKey, fileSha256, fileEncSha256, fileLength, mediaKeyTimestamp } = media;
