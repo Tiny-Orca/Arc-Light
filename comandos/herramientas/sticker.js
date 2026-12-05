@@ -22,19 +22,12 @@ export default {
     if (isVideo && Number(target.msg?.seconds || 0) > 15) {
       return m.reply(`> ${personality.emoji('🌳')} El video no debe durar más de *15 segundos*.`);
     }
-    const react = async emoji => {
-      try {
-        await m.react(emoji);
-      } catch (err) {
-        console.warn('[sticker] reacción fallida:', err.message);
-      }
-    };
-    await react('🕓');
+    await m.react('🕓');
     const stk = new Sticker();
     const { noAudio, meta } = stk.parseArgs(args, personality);
     try {
       const buffer = await target.download();
-      if (!buffer?.length) throw new Error('No se pudo descargar el archivo multimedia.');
+      if (!buffer?.length) throw new StickerError('No se pudo descargar el archivo multimedia.');
       if (isImage) {
         await m.reply({ sticker: await stk.fromImage(buffer, meta) });
       } else if (isSticker) {
@@ -43,33 +36,85 @@ export default {
         const video = await stk.fromVideo(buffer, meta, !noAudio && !target.msg?.gifPlayback);
         if (video.audio) {
           try {
-            await stk.sendAudioSticker(bot.sock, m.chat, video.audio, video.sticker);
+            await stk.sendAudioSticker(bot.sock, m.chat, video.audio, video.sticker, video.seconds);
           } catch (err) {
-            console.warn('[sticker] audioStickerMessage falló, se envía sin audio:', err.message);
+            console.error('[sticker] audio sticker falló, se envía sin audio:', err);
             await m.reply({ sticker: video.sticker });
+            await m.reply('> ⚠️ No se pudo enviar el audio del sticker, se envió sin audio.');
           }
         } else {
           await m.reply({ sticker: video.sticker });
-          if (video.warning) console.warn('[sticker]', video.warning);
+          if (video.warning) await m.reply(`> ⚠️ ${video.warning}`);
         }
       }
-      await react('✅');
+      await m.react('✅');
     } catch (err) {
-      await react('❌');
-      await m.reply(`> Error: ${err.message}`);
+      console.error('[sticker] error:', err);
+      await m.react('❌');
+      // Los detalles técnicos (ffmpeg, etc.) solo van a consola; al usuario solo un mensaje simple.
+      await m.reply(err instanceof StickerError ? `> ❎ ${err.message}` : '> ❎ No pude crear el sticker con ese archivo. Prueba con otro.');
     }
   },
 };
 
+/** Errores definitivos (archivo inválido, demasiado pesado…): no se reintenta. */
 class StickerError extends Error {}
+
+/**
+ * Parche de encoders (mismo patrón de los plugins audiosticker que ya funcionan).
+ * Sin esto el proto estándar NO serializa:
+ *   - Message.audioStickerMessage        (campo 134, FutureProofMessage → tag 1074)
+ *   - StickerMessage.audioMessage        (campo 26,  AudioMessage       → tag 210)
+ * y WhatsApp recibe un sticker normal, sin audio.
+ */
+function patchAudioStickerEncoders() {
+  const M = proto?.Message;
+  if (!M || M.__audioStickerPatched) return;
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+  if (M.StickerMessage && M.AudioMessage) {
+    const prevSticker = M.StickerMessage.encode;
+    M.StickerMessage.encode = function (message, writer) {
+      const audio = message?.audioMessage;
+      const wasOwn = Boolean(audio) && own(message, 'audioMessage');
+      if (wasOwn) delete message.audioMessage; // evita que el encoder original lo escriba (duplicado)
+      try {
+        const w = prevSticker.call(this, message, writer);
+        if (audio) M.AudioMessage.encode(audio, w.uint32(210).fork()).ldelim();
+        return w;
+      } finally {
+        if (wasOwn) message.audioMessage = audio;
+      }
+    };
+  }
+
+  const prevMessage = M.encode;
+  M.encode = function (message, writer) {
+    const asm = message?.audioStickerMessage;
+    const wasOwn = Boolean(asm) && own(message, 'audioStickerMessage');
+    if (wasOwn) delete message.audioStickerMessage;
+    try {
+      const w = prevMessage.call(this, message, writer);
+      if (asm && M.FutureProofMessage) M.FutureProofMessage.encode(asm, w.uint32(1074).fork()).ldelim();
+      return w;
+    } finally {
+      if (wasOwn) message.audioStickerMessage = asm;
+    }
+  };
+
+  M.__audioStickerPatched = true;
+}
 
 class Sticker {
   #maxSec = 15;
   #maxBytes = 850 * 1024;
   #exifHeader = Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00]);
 
+  // Solo flags de lectura para videos con timestamps/paquetes raros. NO re-codifica nada.
   #tolerant = ['-fflags', '+genpts+discardcorrupt', '-err_detect', 'ignore_err', '-analyzeduration', '100M', '-probesize', '100M'];
 
+  // Periodo por frame en milisegundos ENTEROS: WebP guarda la duración de cada frame en ms,
+  // así que con 14 o 18 fps el redondeo se acumulaba y el video se desfasaba del audio.
   #stages = [
     { period: 50, quality: 70, size: 512 },
     { period: 50, quality: 50, size: 512 },
@@ -89,6 +134,7 @@ class Sticker {
     return { noAudio, meta: { packname: p, author: a, emoji } };
   }
 
+  // ───────────────────────────── utilidades ─────────────────────────────
 
   #tail(stderr) {
     const lines = stderr.split(/\r?\n|\r/).map(l => l.trim()).filter(l => l && !/^(frame|size)=/.test(l));
@@ -134,16 +180,7 @@ class Sticker {
     return Number.isFinite(n) ? n : null;
   }
 
-  #clock(v) {
-    const t = /^(\d+):(\d+):(\d+(?:\.\d+)?)$/.exec(String(v ?? '').trim());
-    return t ? Number(t[1]) * 3600 + Number(t[2]) * 60 + Number(t[3]) : null;
-  }
-
-  #rate(v) {
-    const [n, d] = String(v ?? '').split('/').map(Number);
-    return d ? n / d : (n || null);
-  }
-
+  /** Suma las duraciones reales (ms) de los frames ANMF de un WebP animado. 0 si no es animado. */
   #webpSeconds(buf) {
     if (buf.length < 12 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') return 0;
     let off = 12;
@@ -157,33 +194,42 @@ class Sticker {
     return ms / 1000;
   }
 
-  async #probe(file, tolerant = false) {
-    const out = await this.#run('ffprobe', [
-      '-v', 'error', ...(tolerant ? this.#tolerant : []),
-      '-count_packets', '-show_format', '-show_streams', '-of', 'json', file,
-    ], 30000);
-    const data = JSON.parse(out || '{}');
-    const streams = data.streams ?? [];
-    const video = streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
-    const audio = streams.find(s => s.codec_type === 'audio');
-    if (!video) throw new StickerError('El archivo no contiene video.');
-    const fps = this.#rate(video.avg_frame_rate) || this.#rate(video.r_frame_rate);
-    const packets = this.#num(video.nb_read_packets);
-    const duration = [
-      this.#num(video.duration),
-      this.#num(data.format?.duration),
-      this.#clock(video.tags?.DURATION),
-      fps && packets ? packets / fps : null,
-    ].find(v => v > 0) ?? null;
-    const fileStart = this.#num(data.format?.start_time) ?? 0;
-    return {
-      video,
-      audio,
-      duration,
-      fileStart,
-      vStart: this.#num(video.start_time) ?? fileStart,
-      label: `${video.codec_name} ${video.width}x${video.height}`,
-    };
+  #rate(v) {
+    const [n, d] = String(v ?? '').split('/').map(Number);
+    return d ? n / d : (n || null);
+  }
+
+  /** Primeras líneas del stderr de ffmpeg: ahí está la causa real (el final solo dice "Could not open encoder"). */
+  #head(err) {
+    return String(err?.stderr ?? err?.message ?? '').split(/\r?\n|\r/).map(l => l.trim()).filter(Boolean).slice(0, 12).join('\n    ');
+  }
+
+  /**
+   * Sondeo OPCIONAL: solo lee datos (duración, ¿hay audio?, inicio del video). Nunca re-codifica y
+   * nunca es fatal: si ffprobe falla se sigue con valores por defecto.
+   */
+  async #probe(file) {
+    try {
+      const out = await this.#run('ffprobe', ['-v', 'error', ...this.#tolerant, '-show_format', '-show_streams', '-of', 'json', file], 30000);
+      const data = JSON.parse(out || '{}');
+      const streams = data.streams ?? [];
+      const video = streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
+      const audio = streams.find(s => s.codec_type === 'audio');
+      const fileStart = this.#num(data.format?.start_time) ?? 0;
+      return {
+        ok: true,
+        hasVideo: Boolean(video),
+        hasAudio: Boolean(audio),
+        codec: video?.codec_name ?? null,
+        fps: this.#rate(video?.avg_frame_rate) || this.#rate(video?.r_frame_rate) || 30,
+        duration: [this.#num(video?.duration), this.#num(data.format?.duration)].find(v => v > 0) ?? null,
+        vShift: Math.max(0, (this.#num(video?.start_time) ?? fileStart) - fileStart),
+        label: video ? `${video.codec_name} ${video.width}x${video.height}` : 'sin video',
+      };
+    } catch (err) {
+      console.warn('[sticker] ffprobe no disponible/falló (se continúa sin él):', err.message);
+      return { ok: false, hasVideo: true, hasAudio: true, codec: null, fps: 30, duration: null, vShift: 0, label: 'desconocido' };
+    }
   }
 
   async addExif(webpBuf, { packname = config.botName, author = config.botName, emoji = '✨' } = {}) {
@@ -196,6 +242,7 @@ class Sticker {
     return img.save(null);
   }
 
+  // ───────────────────────────── imagen ─────────────────────────────
 
   async fromImage(buf, meta) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'arc-sticker-'));
@@ -207,28 +254,14 @@ class Sticker {
       await this.#assertFile(out, 'el sticker');
       return await this.addExif(await fs.readFile(out), meta);
     } finally {
-      await fs.rm(dir, { recursive: true, force: true }).catch(err => {
-        console.warn('[sticker] limpieza fallida:', err.message);
-      });
+      await fs.rm(dir, { recursive: true, force: true });
     }
   }
 
+  // ───────────────────────────── video ─────────────────────────────
 
-  async #rebuild(raw, dir, info) {
-    const clean = path.join(dir, 'clean.nut');
-    await this.#ffmpeg([
-      ...this.#tolerant, '-i', raw,
-      '-map', `0:${info.video.index}`, '-map', '0:a:0?', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
-      '-vf', 'fps=30,scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1',
-      '-c:v', 'mjpeg', '-q:v', '3', '-pix_fmt', 'yuvj420p',
-      '-c:a', 'pcm_s16le', '-ar', '48000',
-      '-t', String(this.#maxSec + 1), '-f', 'nut', clean,
-    ], 120000);
-    await this.#assertFile(clean, 'el video intermedio');
-    return { name: 'reconstruido', file: clean, pre: [], info: await this.#probe(clean) };
-  }
-
-  async #toWebp(src, out, { period, quality, size }) {
+  /** Video original → WebP animado directo (sin pasos intermedios). */
+  async #toWebp(raw, out, pre, { period, quality, size }) {
     const vf = [
       'setpts=PTS-STARTPTS',
       `fps=1000/${period}:round=near`,
@@ -239,8 +272,8 @@ class Sticker {
       'setsar=1',
     ].join(',');
     await this.#ffmpeg([
-      ...src.pre, '-i', src.file,
-      '-map', `0:${src.info.video.index}`, '-an', '-sn', '-dn', '-map_metadata', '-1',
+      ...pre, '-i', raw,
+      '-map', '0:v:0', '-an', '-sn', '-dn', '-map_metadata', '-1',
       '-t', String(this.#maxSec), '-vf', vf,
       '-c:v', 'libwebp', '-lossless', '0', '-compression_level', '4', '-q:v', String(quality),
       '-loop', '0', '-preset', 'picture', '-f', 'webp', out,
@@ -248,48 +281,104 @@ class Sticker {
     await this.#assertFile(out, 'el WebP');
   }
 
-  async #fit(src, dir, meta) {
-    const out = path.join(dir, `output-${src.name}.webp`);
-    let lastErr = null;
-    let oversized = false;
+  /**
+   * Baja fps/calidad/tamaño por etapas hasta entrar en el límite de bytes.
+   * En la primera etapa prueba las estrategias de lectura en orden y se queda con la primera que decodifique frames.
+   */
+  async #fit(plans, dir, meta) {
+    const out = path.join(dir, 'output.webp');
+    let chosen = null;
     for (const stage of this.#stages) {
-      try {
-        await this.#toWebp(src, out, stage);
-        const sticker = await this.addExif(await fs.readFile(out), meta);
-        if (sticker.length <= this.#maxBytes) return sticker;
-        oversized = true;
-      } catch (err) {
-        lastErr = err;
-        console.warn('[sticker] etapa fallida:', err.message);
+      if (!chosen) {
+        for (const plan of plans) {
+          try {
+            const src = await plan.prepare();
+            await this.#toWebp(src.file, out, src.pre, stage);
+            chosen = src;
+            console.log(`[sticker] estrategia de lectura: ${plan.name}`);
+            break;
+          } catch (err) {
+            console.warn(`[sticker] estrategia "${plan.name}" falló:\n    ${this.#head(err)}`);
+          }
+        }
+        if (!chosen) throw new Error('ninguna estrategia de lectura pudo decodificar el video');
+      } else {
+        await this.#toWebp(chosen.file, out, chosen.pre, stage);
       }
+      const sticker = await this.addExif(await fs.readFile(out), meta);
+      if (sticker.length <= this.#maxBytes) return { sticker };
     }
-    if (!oversized && lastErr) throw lastErr;
-    throw new StickerError('El video es demasiado complejo para crear un sticker dentro del límite de tamaño. Prueba con un video más corto.');
+    throw new StickerError('El video es demasiado complejo para crear un sticker. Prueba con uno más corto.');
   }
 
-  async #audio(src, seconds, dir) {
+  /**
+   * Estrategias de lectura, de la más simple a la más agresiva. NINGUNA recodifica el video:
+   *  normal → tolerante (flags) → un solo hilo (decoders que fallan al crear hilos) →
+   *  remux (copia de paquetes a un MP4 limpio: arregla edit lists/timestamps) →
+   *  stream crudo H.264/HEVC (se salta el contenedor por completo).
+   */
+  #plans(raw, dir, info) {
+    const copy = ['-map', '0:v:0', '-c:v', 'copy', '-an', '-sn', '-dn', '-map_metadata', '-1'];
+    const plans = [
+      { name: 'normal', prepare: async () => ({ file: raw, pre: [] }) },
+      { name: 'tolerante', prepare: async () => ({ file: raw, pre: this.#tolerant }) },
+      { name: 'un hilo', prepare: async () => ({ file: raw, pre: ['-threads', '1', ...this.#tolerant] }) },
+      {
+        name: 'remux',
+        prepare: async () => {
+          const file = path.join(dir, 'remux.mp4');
+          await this.#ffmpeg([...this.#tolerant, '-i', raw, ...copy, '-avoid_negative_ts', 'make_zero', '-f', 'mp4', file]);
+          await this.#assertFile(file, 'el remux');
+          return { file, pre: [] };
+        },
+      },
+    ];
+    const es = { h264: 'h264', hevc: 'hevc' }[info.codec];
+    if (es) {
+      plans.push({
+        name: 'stream crudo',
+        prepare: async () => {
+          const file = path.join(dir, `video.${es}`);
+          await this.#ffmpeg([...this.#tolerant, '-i', raw, ...copy, '-bsf:v', `${es}_mp4toannexb`, '-f', es, file]);
+          await this.#assertFile(file, 'el stream de video');
+          return { file, pre: ['-f', es, '-framerate', String(Number(info.fps.toFixed(3)))] };
+        },
+      });
+    }
+    return plans;
+  }
+
+  /**
+   * Audio con la MISMA línea de tiempo que el sticker, extraído del video original:
+   *  - mismo origen que el video (inicio del stream de video),
+   *  - aresample first_pts=0 rellena silencio si el audio empieza tarde / recorta si empieza antes,
+   *  - duración = duración REAL del WebP (suma de ANMF) para que audio y animación se repitan juntos.
+   */
+  async #audio(raw, seconds, vShift, dir) {
     const out = path.join(dir, 'audio.ogg');
-    const shift = Math.max(0, src.info.vStart - src.info.fileStart).toFixed(6);
     const dur = seconds.toFixed(3);
     const filters = [
-      `asetpts=PTS-${shift}/TB`,
+      `asetpts=PTS-${vShift.toFixed(6)}/TB`,
       'aresample=48000:async=1:first_pts=0',
       'apad',
       `atrim=duration=${dur}`,
       'asetpts=PTS-STARTPTS',
     ].join(',');
-    const base = [...src.pre, '-i', src.file, '-map', '0:a:0', '-vn', '-sn', '-dn', '-map_metadata', '-1', '-af', filters, '-t', dur, '-ac', '1', '-ar', '48000'];
     let last;
-    for (const enc of [['-c:a', 'libopus', '-b:a', '64k'], ['-c:a', 'opus', '-strict', '-2', '-b:a', '64k']]) {
-      try {
-        await this.#ffmpeg([...base, ...enc, '-f', 'ogg', out]);
-        const audio = await fs.readFile(out);
-        if (audio.length) return audio;
-      } catch (err) {
-        last = err;
+    for (const pre of [[], this.#tolerant]) {
+      const base = [...pre, '-i', raw, '-map', '0:a:0', '-vn', '-sn', '-dn', '-map_metadata', '-1', '-af', filters, '-t', dur, '-ac', '1', '-ar', '48000'];
+      for (const enc of [['-c:a', 'libopus', '-b:a', '64k', '-application', 'audio'], ['-c:a', 'opus', '-strict', '-2', '-b:a', '64k']]) {
+        try {
+          await this.#ffmpeg([...base, ...enc, '-f', 'ogg', out]);
+          const audio = await fs.readFile(out);
+          if (audio.length > 200) return audio;
+          last = new Error('El audio extraído está vacío o es demasiado corto.');
+        } catch (err) {
+          last = err;
+        }
       }
     }
-    throw last ?? new Error('El audio extraído está vacío.');
+    throw last;
   }
 
   async fromVideo(buf, meta, includeAudio) {
@@ -297,105 +386,76 @@ class Sticker {
     const raw = path.join(dir, 'raw');
     try {
       await fs.writeFile(raw, buf);
-
-      let info;
-      try {
-        info = await this.#probe(raw);
-      } catch (err) {
-        info = await this.#probe(raw, true).catch(() => {
-          throw new StickerError(`No se pudo leer el video (¿archivo dañado o formato no soportado?). ${err.message}`);
-        });
-      }
+      const info = await this.#probe(raw);
+      if (info.ok && !info.hasVideo) throw new StickerError('El archivo no contiene video.');
       if (info.duration && info.duration > this.#maxSec + 1) throw new StickerError('El video no debe durar más de 15 segundos.');
 
-      const plans = [
-        async () => ({ name: 'directo', file: raw, pre: [], info }),
-        async () => ({ name: 'tolerante', file: raw, pre: this.#tolerant, info }),
-        async () => this.#rebuild(raw, dir, info),
-      ];
-      let built = null;
-      let lastErr = null;
-      for (const plan of plans) {
-        try {
-          const src = await plan();
-          built = { src, sticker: await this.#fit(src, dir, meta) };
-          break;
-        } catch (err) {
-          lastErr = err;
-          console.warn('[sticker] estrategia fallida:', err.message);
-        }
+      let sticker;
+      try {
+        ({ sticker } = await this.#fit(this.#plans(raw, dir, info), dir, meta));
+      } catch (err) {
+        if (err instanceof StickerError) throw err;
+        console.error(`[sticker] no se pudo decodificar el video (${info.label}, ${buf.length} bytes):`, err.message);
+        throw new StickerError('No se pudo procesar ese video. Prueba con otro.');
       }
-      if (!built) throw new StickerError(`No se pudo procesar el video (${info.label}). ${lastErr?.message ?? ''}`.trim());
-
-      const { src, sticker } = built;
       const seconds = this.#webpSeconds(sticker) || Math.min(info.duration ?? this.#maxSec, this.#maxSec);
 
       let audio = null;
       let warning = null;
-      if (includeAudio && info.audio) {
-        if (!src.info.audio) {
-          warning = 'No se pudo conservar el audio del video. Sticker enviado sin audio.';
-        } else {
-          try {
-            audio = await this.#audio(src, seconds, dir);
-          } catch (err) {
-            console.warn('[sticker] audio falló:', err.message);
-            warning = `No se pudo extraer el audio (${err.message}). Sticker enviado sin audio.`;
+      if (includeAudio && info.hasAudio) {
+        try {
+          audio = await this.#audio(raw, seconds, info.vShift, dir);
+        } catch (err) {
+          const noAudio = /matches no streams|does not contain any stream/i.test(err.stderr ?? err.message);
+          if (!noAudio) {
+            console.warn(`[sticker] audio falló:\n    ${this.#head(err)}`);
+            warning = 'No se pudo extraer el audio del video, se envió sin audio.';
           }
         }
       }
       return { sticker, audio, seconds, warning };
     } finally {
-      await fs.rm(dir, { recursive: true, force: true }).catch(err => {
-        console.warn('[sticker] limpieza fallida:', err.message);
-      });
+      await fs.rm(dir, { recursive: true, force: true });
     }
   }
 
+  // ───────────────────────────── sticker con audio ─────────────────────────────
 
-  #mediaInfo(media) {
-    const { url, directPath, mediaKey, fileSha256, fileEncSha256, fileLength, mediaKeyTimestamp } = media;
-    return { url, directPath, mediaKey, fileSha256, fileEncSha256, fileLength, mediaKeyTimestamp };
+  #waveform(seed, length = 64) {
+    const wf = Buffer.alloc(length);
+    for (let i = 0; i < length; i++) wf[i] = 18 + ((seed?.length ? seed[(i * 19 + 7) % seed.length] : i * 11) % 76);
+    return wf;
   }
 
-  #domain(mediaKey) {
-    return { mediaKeyDomain: 1, e2EeMediaKey: mediaKey };
-  }
-
-  async sendAudioSticker(sock, jid, audio, sticker) {
+  /**
+   * Mismo mecanismo de los plugins que funcionan:
+   *  1) audio como nota de voz (ptt) con `seconds` y waveform,
+   *  2) stickerMessage preparado normal + audioMessage adjunto,
+   *  3) payload con __proto__ = prepared (stickerMessage queda heredado, no "own", así el encoder
+   *     estándar no lo escribe en la raíz) + audioStickerMessage propio.
+   */
+  async sendAudioSticker(sock, jid, audio, sticker, seconds = 0) {
     if (!sock?.waUploadToServer || !sock?.relayMessage) throw new Error('La conexión del bot no permite enviar stickers con audio.');
-    if (!('audioStickerMessage' in proto.Message.prototype)) throw new Error('Actualiza bugleys: no soporta audioStickerMessage.');
+    patchAudioStickerEncoders();
     const upload = { upload: sock.waUploadToServer };
     const mimetype = 'audio/ogg; codecs=opus';
-    const [audioMedia, stickerMedia] = await Promise.all([
-      prepareWAMessageMedia({ audio, mimetype }, upload),
-      prepareWAMessageMedia({ sticker }, upload),
-    ]);
-    const a = audioMedia.audioMessage;
-    const s = stickerMedia.stickerMessage;
-    if (!a || !s) throw new Error('No se pudo preparar el sticker con audio.');
 
-    const message = proto.Message.fromObject({
+    const { audioMessage } = await prepareWAMessageMedia({ audio, mimetype, ptt: true }, upload);
+    if (!audioMessage) throw new Error('No se pudo preparar el audio.');
+    audioMessage.ptt = true;
+    audioMessage.mimetype = mimetype;
+    audioMessage.seconds = Math.max(1, Math.min(this.#maxSec, Math.round(seconds || 1)));
+    if (!audioMessage.waveform?.length) audioMessage.waveform = this.#waveform(audio);
+
+    const prepared = await prepareWAMessageMedia({ sticker, isAnimated: true }, upload);
+    if (!prepared?.stickerMessage) throw new Error('No se pudo preparar el sticker.');
+    prepared.stickerMessage.isAnimated = true;
+    prepared.stickerMessage.audioMessage = audioMessage;
+
+    await sock.relayMessage(jid, {
+      __proto__: prepared,
+      audioStickerMessage: { message: prepared },
       messageContextInfo: { messageSecret: crypto.randomBytes(32) },
-    });
-    message.audioStickerMessage = proto.Message.FutureProofMessage.create({
-      message: proto.Message.create({
-        stickerMessage: proto.Message.StickerMessage.create({
-          ...this.#mediaInfo(s),
-          mimetype: 'image/webp',
-          width: 512,
-          height: 512,
-          isAnimated: true,
-          stickerSentTs: Date.now(),
-          contextInfo: { mediaDomainInfo: this.#domain(s.mediaKey), experienceIds: [13001] },
-          audioMessage: proto.Message.AudioMessage.create({
-            ...this.#mediaInfo(a),
-            mimetype,
-            contextInfo: { mediaDomainInfo: this.#domain(a.mediaKey) },
-          }),
-        }),
-      }),
-    });
-    await sock.relayMessage(jid, message, {});
+    }, {});
   }
 }
