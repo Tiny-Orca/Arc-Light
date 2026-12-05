@@ -1,399 +1,28 @@
-import { randomBytes, randomUUID } from 'crypto';
-import { AIRich, Toolkit } from 'bugleys';
-import sharp from 'sharp';
-
-const section = primitive => ({
-  __typename: 'GenAIUnifiedResponseSection',
-  view_model: {
-    __typename: 'GenAISingleLayoutViewModel',
-    primitive,
-  },
-});
-
 const mb = bytes => `${(bytes / 1024 ** 2).toFixed(2)} MiB`;
-
-const newMessageId = () =>
-  `3EB0${randomBytes(9).toString('hex').toUpperCase()}`;
-
-const encode = data => Buffer.from(
-  JSON.stringify(data).replace(
-    /[\u007f-\uffff]/g,
-    c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
-  )
-);
-
-class LiveSteps {
-  constructor(sock, chat) {
-    this.sock = sock;
-    this.chat = chat;
-    this.responseId = `play-${randomUUID()}`;
-    this.botResponseId = randomUUID();
-    this.messageId = newMessageId();
-    this.entries = [];
-    this.sent = false;
-    this.disabled = false;
-    this.finished = false;
-    this.lastEditAt = 0;
-  }
-
-  get key() {
-    return {
-      remoteJid: this.chat,
-      fromMe: true,
-      id: this.messageId,
-    };
-  }
-
-  build(sections, embeddedScreens = [], metadata = {}) {
-    const data = encode({
-      __typename: 'GenAIUnifiedResponse',
-      response_id: this.responseId,
-      sections,
-      embedded_screens: embeddedScreens,
-    });
-
-    return {
-      messageContextInfo: {
-        deviceListMetadata: {},
-        deviceListMetadataVersion: 2,
-        botMetadata: {
-          verificationMetadata: AIRich.generateVerificationMetadata(),
-          botResponseId: this.botResponseId,
-          ...metadata,
-        },
-      },
-      botForwardedMessage: {
-        message: {
-          richResponseMessage: {
-            messageType: 1,
-            unifiedResponse: { data },
-            contextInfo: {
-              forwardingScore: 1,
-              isForwarded: true,
-              forwardedAiBotMessageInfo: {
-                botJid: '867051314767696@bot',
-              },
-              forwardOrigin: 4,
-              botMessageSharingInfo: {
-                botEntryPointOrigin: 1,
-                forwardScore: 4,
-              },
-            },
-          },
-        },
-      },
-    };
-  }
-
-  async relay(message) {
-    if (!this.sent) {
-      await this.sock.relayMessage(this.chat, message, {
-        messageId: this.messageId,
-      });
-
-      this.sent = true;
-    } else {
-      await this.sock.relayMessage(this.chat, {
-        botForwardedMessage: {
-          message: {
-            protocolMessage: {
-              key: this.key,
-              type: 14,
-              editedMessage: message,
-              timestampMs: Date.now(),
-            },
-          },
-        },
-      }, {
-        messageId: newMessageId(),
-        additionalAttributes: {
-          edit: '1',
-        },
-      });
-    }
-
-    this.lastEditAt = Date.now();
-  }
-
-  async update(
-    id,
-    header,
-    body,
-    title = header,
-    inProgress = true,
-    { force = false, next = null } = {}
-  ) {
-    if (this.finished || this.disabled) return;
-
-    const entry = { id, header, body };
-    const index = this.entries.findIndex(x => x.id === id);
-
-    if (index < 0) {
-      this.entries.push(entry);
-    } else {
-      this.entries[index] = entry;
-    }
-
-    if (next) {
-      const i = this.entries.findIndex(x => x.id === next.id);
-
-      if (i < 0) {
-        this.entries.push(next);
-      } else {
-        this.entries[i] = next;
-      }
-    }
-
-    if (
-      this.sent &&
-      inProgress &&
-      !force &&
-      Date.now() - this.lastEditAt < 3000
-    ) return;
-
-    const message = this.build([
-      section({
-        __typename: 'GenAIMarkdownTextUXPrimitive',
-        text: '',
-      }),
-      section({
-        __typename: 'GenAIBotProgressStatusPrimitive',
-        title,
-        is_in_progress: inProgress,
-        icon: 'THINKING',
-      }),
-    ], [{
-      __typename: 'FOAUnifiedResponseEmbeddedScreen',
-      title: 'Proceso de descarga',
-      content: [{
-        __typename: 'FOAEmbeddedScreenContentTabbed',
-        tabs: [{
-          __typename: 'FOAUnifiedResponseTab',
-          id: 'steps',
-          tab_header: 'Steps',
-          sections: [],
-          step_entries: this.entries.map(({ header, body }) => ({
-            __typename: 'GenAIStepThoughtEntry',
-            header,
-            body,
-          })),
-        }],
-      }],
-    }], {
-      progressIndicatorMetadata: {
-        progressDescription: title,
-        stepsMetadata: this.entries.map(({ header, body }, index) => ({
-          statusTitle: header,
-          statusBody: body,
-          status: inProgress && index === this.entries.length - 1 ? 2 : 3,
-        })),
-      },
-    });
-
-    try {
-      await this.relay(message);
-
-      if (!inProgress) {
-        this.finished = true;
-      }
-    } catch (error) {
-      this.disabled = true;
-      console.warn('[play] No se pudo actualizar Steps:', error.message);
-    }
-  }
-
-  async replaceWithVideo(info, caption) {
-    if (!this.sent) return false;
-
-    const thumbnail = info.thumbnail ||
-      `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`;
-
-    try {
-      let imageUrl = thumbnail;
-      let width = 480;
-      let height = 360;
-
-      const response = await fetch(thumbnail, {
-        signal: AbortSignal.timeout(15000),
-      });
-
-      if (response.ok) {
-        const rawImage = Buffer.from(await response.arrayBuffer());
-
-        if (rawImage.length) {
-          let uploadBuffer = rawImage;
-
-          try {
-            const img = sharp(rawImage);
-            const meta = await img.metadata();
-
-            if (meta.width && meta.height) {
-              width = meta.width;
-              height = meta.height;
-            }
-
-            uploadBuffer = await img.png().toBuffer();
-          } catch {}
-
-          try {
-            const uploadedUrl = await Toolkit.toUrl(
-              this.sock,
-              uploadBuffer,
-              'image'
-            );
-
-            if (uploadedUrl) {
-              imageUrl = uploadedUrl;
-            }
-          } catch {}
-        }
-      }
-
-      const rich = new AIRich(this.sock);
-
-      rich.addImage(imageUrl, {
-        width,
-        height,
-        status: 'READY',
-      });
-
-      rich.addText(caption, {
-        hyperlink: false,
-        citation: false,
-        latex: false,
-      });
-
-      await rich.sendEdit(this.chat, this.messageId);
-
-      this.finished = true;
-      this.lastEditAt = Date.now();
-
-      return true;
-    } catch (error) {
-      console.warn('[play] No se pudo reemplazar Gen AI:', error.message);
-
-      return false;
-    }
-  }
-}
 
 export default {
   name: 'play',
   aliases: ['ytmp3', 'play'],
   description: 'Busca y descarga un video de YouTube en MP3',
 
-  async execute(m, { personality, bot, text, prefix }) {
+  async execute(m, { personality, text, prefix }) {
     if (!text?.trim()) {
       return m.reply(
         `> ${personality.emoji('🌳')} Ingresa el nombre o enlace de YouTube.\nEjemplo: *${prefix}play* video de naturaleza`
       );
     }
 
-    const progress = new LiveSteps(bot.sock, m.chat);
     const yt = new YtAudio();
-    const started = Date.now();
 
     try {
       await m.react('🕓');
 
       const id = yt.extractId(text);
-
-      await progress.update(
-        'search',
-        id ? 'Resolviendo enlace' : 'Buscando video',
-        id
-          ? 'Consultando información del enlace de YouTube.'
-          : `Búsqueda: ${text}`,
-        'Buscando video…'
-      );
-
       const info = id
         ? await yt.getInfo(id)
         : await yt.search(text);
 
-      await progress.update(
-        'search',
-        'Video encontrado correctamente',
-        `${info.title}\n${info.author || 'Desconocido'} · ${info.duration || 'N/A'}`,
-        'Video encontrado · Preparando MP3…',
-        true,
-        {
-          force: true,
-          next: {
-            id: 'api',
-            header: 'Preparando MP3',
-            body: 'Solicitando archivo al servidor.',
-          },
-        }
-      );
-
-      const { buffer, filename, quality } = await yt.download(
-        info.url,
-        async event => {
-          if (event.type === 'request') {
-            await progress.update(
-              'api',
-              'Preparando MP3',
-              `Solicitando ${event.quality} al servidor.`,
-              'Preparando MP3…'
-            );
-          } else if (event.type === 'ready') {
-            await progress.update(
-              'api',
-              'MP3 disponible',
-              `Calidad: ${event.quality}.`,
-              'Iniciando descarga…',
-              true,
-              {
-                force: true,
-                next: {
-                  id: 'download',
-                  header: 'Descargando archivo',
-                  body: 'Esperando datos del servidor.',
-                },
-              }
-            );
-          } else if (event.type === 'progress') {
-            const amount = event.total
-              ? `${mb(event.received)} de ${mb(event.total)}`
-              : `${mb(event.received)} recibidos`;
-
-            const percent = event.total
-              ? Math.min(
-                  99,
-                  Math.floor(event.received / event.total * 100)
-                )
-              : null;
-
-            const title = percent === null
-              ? `Descargando · ${mb(event.received)}`
-              : `Descargando audio · ${percent}%`;
-
-            await progress.update(
-              'download',
-              'Descargando archivo',
-              `${amount}${event.speed ? ` · ${mb(event.speed)}/s` : ''}`,
-              title
-            );
-          } else if (event.type === 'done') {
-            await progress.update(
-              'download',
-              'Descarga completada',
-              `${mb(event.received)} · 100%`,
-              'Preparando envío…',
-              true,
-              {
-                force: true,
-                next: {
-                  id: 'send',
-                  header: 'Preparando audio',
-                  body: 'MP3 listo para enviar.',
-                },
-              }
-            );
-          }
-        }
-      );
+      const { buffer, filename, quality } = await yt.download(info.url);
 
       const caption = [
         `${personality.emoji('🍙')} Título: *${info.title}*`,
@@ -409,20 +38,19 @@ export default {
         `\`Enlace:\` ${info.url}`,
       ].join('\n');
 
-      const replaced = await progress.replaceWithVideo(
-        info,
-        caption
-      );
+      const thumbnail = info.thumbnail ||
+        `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`;
 
-      if (!replaced) {
-        await progress.update(
-          'send',
-          'Audio preparado correctamente',
-          `MP3 · ${quality} · ${mb(buffer.length)}\nProceso completado en ${((Date.now() - started) / 1000).toFixed(1)} s.`,
-          'Descarga completada',
-          false,
-          { force: true }
-        );
+      try {
+        await m.reply({
+          image: { url: thumbnail },
+          caption,
+        });
+      } catch {
+        await m.reply({
+          text: caption,
+          linkPreview: false,
+        });
       }
 
       await m.reply({
@@ -434,15 +62,6 @@ export default {
 
       await m.react('✅');
     } catch (err) {
-      await progress.update(
-        'error',
-        'Error durante el proceso',
-        err.message,
-        'No se pudo completar el proceso',
-        false,
-        { force: true }
-      );
-
       await m.react('❌');
       await m.reply(`> Error: ${err.message}`);
     }
