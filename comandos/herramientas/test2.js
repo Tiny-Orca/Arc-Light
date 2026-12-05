@@ -857,13 +857,13 @@ class Sticker {
     ];
 
     const compressor =
-      'acompressor=mode=upward:threshold=0.125:ratio=3:attack=8:release=120:makeup=2:detection=rms';
+      'acompressor=mode=upward:threshold=0.125:ratio=3:attack=8:release=120:makeup=2.5:detection=rms';
 
     const limiter =
-      'alimiter=limit=0.8:level=false:latency=true';
+      'alimiter=limit=0.85:level=false:latency=true';
 
     const fallbackLimiter =
-      'alimiter=limit=0.8:level=false';
+      'alimiter=limit=0.85:level=false';
 
     const strategies = [
       {
@@ -900,7 +900,7 @@ class Sticker {
         pre: this.#tolerant,
         filters: [
           ...baseFilters,
-          'acompressor=threshold=0.125:ratio=3:attack=8:release=120:makeup=2',
+          'acompressor=threshold=0.125:ratio=3:attack=8:release=120:makeup=2.5',
           fallbackLimiter
         ],
         encoder: [
@@ -913,7 +913,7 @@ class Sticker {
         pre: this.#tolerant,
         filters: [
           ...baseFilters,
-          'volume=6dB',
+          'volume=8dB',
           fallbackLimiter
         ],
         encoder: [
@@ -964,7 +964,7 @@ class Sticker {
         }
 
         console.log(
-          `[sticker2] Audio procesado | ` +
+          `[sticker2] Audio reforzado | ` +
           `Estrategia ${index + 1} | ` +
           `${duration}s | ` +
           `${(audio.length / 1024).toFixed(1)} KiB`
