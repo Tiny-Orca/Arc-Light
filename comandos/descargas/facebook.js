@@ -1,5 +1,51 @@
 import { Impit } from 'impit';
 
+const sendAlbum = async (sock, jid, items, quoted) => {
+  const parent = await sock.sendMessage(jid, {
+    album: { expectedImageCount: items.length, expectedVideoCount: 0 },
+  }, { quoted });
+  for (const item of items) {
+    await sock.sendMessage(jid, { ...item, albumParentKey: parent.key });
+  }
+};
+
+export default {
+  name: 'facebook',
+  aliases: ['fb', 'fbdl'],
+  description: 'Descarga videos y fotos de Facebook en calidad HD o SD.',
+  async execute(m, { personality, bot, args, text, prefix }) {
+    const url = args.find(a => /(facebook\.com|fb\.watch|fb\.me)/i.test(a)) || (text || '').trim();
+    if (!url || !/(facebook\.com|fb\.watch|fb\.me)/i.test(url)) {
+      return m.reply(`> ${personality.emoji('🌳')} Ingresa un enlace válido de Facebook.\nEjemplo: *${prefix}fb* <enlace> [hd|sd]`);
+    }
+    const quality = args.find(a => /^(hd|sd)$/i.test(a))?.toLowerCase() || 'hd';
+    await m.react('🕓');
+    try {
+      const data = await facebook(url, quality);
+      const caption = [
+        data.titulo && `${personality.emoji('🍙')} *${data.titulo}*`,
+        data.autor?.nombre && `\`Autor:\` ${data.autor.nombre}`,
+        data.duracion && `\`Duración:\` ${data.duracion}`,
+        data.calidad && `\`Calidad:\` ${data.calidad}`,
+        data.estadisticas?.vistas && `\`Vistas:\` ${data.estadisticas.vistas}`,
+        `\`Enlace:\` ${data.enlace}`,
+      ].filter(Boolean).join('\n');
+      if (data.tipo === 'video') {
+        await m.reply({ video: { url: data.url }, fileName: data.archivo, caption });
+      } else if (data.imagenes.length > 1) {
+        const items = data.imagenes.map((img, i) => ({ image: { url: img.url }, ...(i === 0 && { caption }) }));
+        await sendAlbum(bot.sock, m.chat, items, m.raw);
+      } else {
+        await m.reply({ image: { url: data.imagenes[0].url }, caption });
+      }
+      await m.react('✅');
+    } catch (err) {
+      await m.react('❌');
+      await m.reply(`> Error: ${err.message}`);
+    }
+  },
+};
+
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
 
@@ -368,49 +414,3 @@ async function facebook(input, quality = 'hd') {
     url: videoUrl,
   };
 }
-
-const sendAlbum = async (sock, jid, items, quoted) => {
-  const parent = await sock.sendMessage(jid, {
-    album: { expectedImageCount: items.length, expectedVideoCount: 0 },
-  }, { quoted });
-  for (const item of items) {
-    await sock.sendMessage(jid, { ...item, albumParentKey: parent.key });
-  }
-};
-
-export default {
-  name: 'facebook',
-  aliases: ['fb', 'fbdl'],
-  description: 'Descarga videos y fotos de Facebook en calidad HD o SD.',
-  async execute(m, { personality, bot, args, text, prefix }) {
-    const url = args.find(a => /(facebook\.com|fb\.watch|fb\.me)/i.test(a)) || (text || '').trim();
-    if (!url || !/(facebook\.com|fb\.watch|fb\.me)/i.test(url)) {
-      return m.reply(`> ${personality.emoji('🌳')} Ingresa un enlace válido de Facebook.\nEjemplo: *${prefix}fb* <enlace> [hd|sd]`);
-    }
-    const quality = args.find(a => /^(hd|sd)$/i.test(a))?.toLowerCase() || 'hd';
-    await m.react('🕓');
-    try {
-      const data = await facebook(url, quality);
-      const caption = [
-        data.titulo && `${personality.emoji('🍙')} *${data.titulo}*`,
-        data.autor?.nombre && `\`Autor:\` ${data.autor.nombre}`,
-        data.duracion && `\`Duración:\` ${data.duracion}`,
-        data.calidad && `\`Calidad:\` ${data.calidad}`,
-        data.estadisticas?.vistas && `\`Vistas:\` ${data.estadisticas.vistas}`,
-        `\`Enlace:\` ${data.enlace}`,
-      ].filter(Boolean).join('\n');
-      if (data.tipo === 'video') {
-        await m.reply({ video: { url: data.url }, fileName: data.archivo, caption });
-      } else if (data.imagenes.length > 1) {
-        const items = data.imagenes.map((img, i) => ({ image: { url: img.url }, ...(i === 0 && { caption }) }));
-        await sendAlbum(bot.sock, m.chat, items, m.raw);
-      } else {
-        await m.reply({ image: { url: data.imagenes[0].url }, caption });
-      }
-      await m.react('✅');
-    } catch (err) {
-      await m.react('❌');
-      await m.reply(`> Error: ${err.message}`);
-    }
-  },
-};
