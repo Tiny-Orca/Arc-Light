@@ -34,6 +34,14 @@ class LiveSteps {
     this.lastEditAt = 0;
   }
 
+  get key() {
+    return {
+      remoteJid: this.chat,
+      fromMe: true,
+      id: this.messageId,
+    };
+  }
+
   build(sections, embeddedScreens = [], metadata = {}) {
     const data = encode({
       __typename: 'GenAIUnifiedResponse',
@@ -86,11 +94,7 @@ class LiveSteps {
         botForwardedMessage: {
           message: {
             protocolMessage: {
-              key: {
-                remoteJid: this.chat,
-                fromMe: true,
-                id: this.messageId,
-              },
+              key: this.key,
               type: 14,
               editedMessage: message,
               timestampMs: Date.now(),
@@ -99,6 +103,9 @@ class LiveSteps {
         },
       }, {
         messageId: newMessageId(),
+        additionalAttributes: {
+          edit: '1',
+        },
       });
     }
 
@@ -118,14 +125,20 @@ class LiveSteps {
     const entry = { id, header, body };
     const index = this.entries.findIndex(x => x.id === id);
 
-    if (index < 0) this.entries.push(entry);
-    else this.entries[index] = entry;
+    if (index < 0) {
+      this.entries.push(entry);
+    } else {
+      this.entries[index] = entry;
+    }
 
     if (next) {
       const i = this.entries.findIndex(x => x.id === next.id);
 
-      if (i < 0) this.entries.push(next);
-      else this.entries[i] = next;
+      if (i < 0) {
+        this.entries.push(next);
+      } else {
+        this.entries[i] = next;
+      }
     }
 
     if (
@@ -183,6 +196,43 @@ class LiveSteps {
     } catch (error) {
       this.disabled = true;
       console.warn('[play] No se pudo actualizar Steps:', error.message);
+    }
+  }
+
+  async replaceWithVideo(info, caption) {
+    if (!this.sent) return false;
+
+    const thumbnail = info.thumbnail ||
+      `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`;
+
+    try {
+      const response = await fetch(thumbnail, {
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Miniatura respondió ${response.status}`);
+      }
+
+      const image = Buffer.from(await response.arrayBuffer());
+
+      if (!image.length) {
+        throw new Error('La miniatura está vacía.');
+      }
+
+      await this.sock.sendMessage(this.chat, {
+        image,
+        caption,
+        edit: this.key,
+      });
+
+      this.finished = true;
+
+      return true;
+    } catch (error) {
+      console.warn('[play] No se pudo reemplazar Gen AI:', error.message);
+
+      return false;
     }
   }
 }
@@ -319,30 +369,20 @@ export default {
         `\`Enlace:\` ${info.url}`,
       ].join('\n');
 
-      await progress.update(
-        'send',
-        'Audio preparado correctamente',
-        `MP3 · ${quality} · ${mb(buffer.length)}\nProceso completado en ${((Date.now() - started) / 1000).toFixed(1)} s.`,
-        'Descarga completada correctamente',
-        false,
-        { force: true }
+      const replaced = await progress.replaceWithVideo(
+        info,
+        caption
       );
 
-      progress.finished = true;
-
-      try {
-        await m.reply({
-          image: {
-            url: info.thumbnail ||
-              `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`,
-          },
-          caption,
-        });
-      } catch {
-        await m.reply({
-          text: caption,
-          linkPreview: false,
-        });
+      if (!replaced) {
+        await progress.update(
+          'send',
+          'Audio preparado correctamente',
+          `MP3 · ${quality} · ${mb(buffer.length)}\nProceso completado en ${((Date.now() - started) / 1000).toFixed(1)} s.`,
+          'Descarga completada',
+          false,
+          { force: true }
+        );
       }
 
       await m.reply({
@@ -769,7 +809,7 @@ class YtAudio {
           speed,
         });
 
-        lastUpdate = Date.now();
+        lastUpdate = now;
         lastBytes = received;
       }
     }
