@@ -77,7 +77,7 @@ async function renderBrat(text) {
 export default {
   name: 'brat',
   aliases: ['bratsticker'],
-  description: 'Crea un sticker o imagen estilo Brat con tu texto (baja resolución y desenfoque).',
+  description: 'Crea un sticker o imagen estilo Brat con tu texto (baja resolución y desenfoque)',
   async execute(m, { personality, args, prefix }) {
     const asImage = args.some(t => t.toLowerCase() === '-img');
     const text = (args.filter(t => t.toLowerCase() !== '-img').join(' ') || m.quoted?.text || '').trim().slice(0, 200);
