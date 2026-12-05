@@ -18,7 +18,7 @@ const AUDIO_MIME = 'audio/ogg; codecs=opus';
 export default {
   name: 's2',
   aliases: ['sticker2'],
-  description: 'Crea stickers animados con audio reforzado de hasta 15 segundos.',
+  description: 'Crea stickers animados con audio reforzado.',
 
   async execute(m, { personality, bot, args, prefix }) {
     const target = m.quoted || m;
@@ -29,12 +29,6 @@ export default {
     if (!isImage && !isVideo && !isSticker) {
       return m.reply(
         `> ${personality.emoji('🌳')} Responde o envía una imagen, video de hasta 15 segundos o sticker. Usa *${prefix}s2 -noaudio* para eliminar el audio.`
-      );
-    }
-
-    if (isVideo && Number(target.msg?.seconds || 0) > MAX_SECONDS) {
-      return m.reply(
-        `> ${personality.emoji('🌳')} El video no debe durar más de *15 segundos*.`
       );
     }
 
@@ -62,12 +56,7 @@ export default {
 
       if (isImage) {
         const sticker = await stk.fromImage(buffer, meta);
-
-        await sock.sendMessage(
-          m.chat,
-          { sticker },
-          { quoted }
-        );
+        await sock.sendMessage(m.chat, { sticker }, { quoted });
       } else if (isSticker) {
         const sticker = await stk.addExif(buffer, meta);
 
@@ -120,7 +109,6 @@ export default {
       await react('✅');
     } catch (err) {
       console.error('[sticker2]', err);
-
       await react('❌');
 
       await m.reply(
@@ -263,8 +251,16 @@ class Sticker {
     }
 
     const number = Number(value);
-
     return Number.isFinite(number) ? number : null;
+  }
+
+  #rate(value) {
+    const [n, d] = String(value || '').split('/').map(Number);
+    const rate = d ? n / d : n;
+
+    return Number.isFinite(rate) && rate > 0
+      ? rate
+      : null;
   }
 
   async #run(command, args, timeout = 60000) {
@@ -312,7 +308,6 @@ class Sticker {
         );
 
         error.stderr = stderr;
-
         reject(error);
       });
     });
@@ -365,12 +360,7 @@ class Sticker {
     let animated = false;
 
     while (offset + 8 <= end) {
-      const id = buffer.toString(
-        'ascii',
-        offset,
-        offset + 4
-      );
-
+      const id = buffer.toString('ascii', offset, offset + 4);
       const size = buffer.readUInt32LE(offset + 4);
       const start = offset + 8;
 
@@ -451,10 +441,20 @@ class Sticker {
       const videoStart =
         this.#num(video?.start_time) ?? fileStart;
 
+      const timeBase = this.#rate(video?.time_base);
+      const durationTs = this.#num(video?.duration_ts);
+
       const duration = [
         this.#num(video?.duration),
-        this.#num(data.format?.duration)
+        durationTs !== null && timeBase
+          ? durationTs * timeBase
+          : null
       ].find(value => value > 0) ?? null;
+
+      const fps =
+        this.#rate(video?.avg_frame_rate) ||
+        this.#rate(video?.r_frame_rate) ||
+        25;
 
       return {
         ok: true,
@@ -463,6 +463,8 @@ class Sticker {
         videoMap: video ? `0:${video.index}` : '0:v:0',
         audioMap: audio ? `0:${audio.index}` : '0:a:0',
         duration,
+        formatDuration: this.#num(data.format?.duration),
+        fps,
         vShift: videoStart - fileStart
       };
     } catch {
@@ -473,9 +475,108 @@ class Sticker {
         videoMap: '0:v:0',
         audioMap: '0:a:0',
         duration: null,
+        formatDuration: null,
+        fps: 25,
         vShift: 0
       };
     }
+  }
+
+  async #measureDuration(file, info) {
+    let lastError;
+
+    for (const pre of [[], this.#tolerant]) {
+      try {
+        const output = await this.#ffmpeg([
+          ...pre,
+          '-i', file,
+          '-map', info.videoMap,
+          '-an',
+          '-sn',
+          '-dn',
+          '-vf', 'setpts=PTS-STARTPTS',
+          '-fps_mode', 'passthrough',
+          '-t', String(MAX_SECONDS + 0.25),
+          '-progress', 'pipe:1',
+          '-f', 'null',
+          '-'
+        ], 30000);
+
+        const matches = [
+          ...output.matchAll(/^out_time_us=(\d+)$/gm)
+        ];
+
+        const frames = [
+          ...output.matchAll(/^frame=\s*(\d+)$/gm)
+        ];
+
+        const frameCount = Number(
+          frames.at(-1)?.[1] || 0
+        );
+
+        if (!matches.length || frameCount < 1) {
+          throw new Error(
+            'No se pudo medir la duración del video.'
+          );
+        }
+
+        const lastTimestamp =
+          Number(matches.at(-1)[1]) / 1000000;
+
+        const frameDuration = 1 / Math.max(1, info.fps);
+
+        return {
+          lastTimestamp,
+          duration: lastTimestamp + frameDuration,
+          frames: frameCount
+        };
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    throw lastError;
+  }
+
+  async #checkDuration(file, info) {
+    if (
+      info.duration !== null &&
+      info.duration > 0 &&
+      info.duration <= MAX_SECONDS
+    ) {
+      return info.duration;
+    }
+
+    let measured;
+
+    try {
+      measured = await this.#measureDuration(file, info);
+    } catch (err) {
+      console.warn(
+        '[sticker2] Duración:',
+        err.message
+      );
+
+      throw new StickerError(
+        'No pude comprobar la duración real del video.'
+      );
+    }
+
+    console.log(
+      `[sticker2] Duración comprobada: ` +
+      `${measured.duration.toFixed(3)}s`
+    );
+
+    if (measured.lastTimestamp > MAX_SECONDS + 0.05) {
+      throw new StickerError(
+        'El video supera los 15 segundos permitidos.'
+      );
+    }
+
+    return Math.min(
+      measured.duration,
+      MAX_SECONDS
+    );
   }
 
   #scale(size, flags = 'bilinear') {
@@ -541,7 +642,6 @@ class Sticker {
     const image = new webp.Image();
 
     await image.load(buffer);
-
     image.exif = exif;
 
     const result = Buffer.from(
@@ -806,7 +906,8 @@ class Sticker {
             }
           }
 
-          const ratio = result.sticker.length / MAX_BYTES;
+          const ratio =
+            result.sticker.length / MAX_BYTES;
 
           if (ratio > 2.5 && index < stages.length - 2) {
             index++;
@@ -857,7 +958,7 @@ class Sticker {
     ];
 
     const compressor =
-      'acompressor=mode=upward:threshold=0.125:ratio=3:attack=8:release=120:makeup=2.5:detection=rms';
+      'acompressor=mode=upward:threshold=0.125:ratio=3:attack=8:release=120:makeup=3.2:detection=rms';
 
     const limiter =
       'alimiter=limit=0.85:level=false:latency=true';
@@ -900,7 +1001,7 @@ class Sticker {
         pre: this.#tolerant,
         filters: [
           ...baseFilters,
-          'acompressor=threshold=0.125:ratio=3:attack=8:release=120:makeup=2.5',
+          'acompressor=threshold=0.125:ratio=3:attack=8:release=120:makeup=3.2',
           fallbackLimiter
         ],
         encoder: [
@@ -913,7 +1014,7 @@ class Sticker {
         pre: this.#tolerant,
         filters: [
           ...baseFilters,
-          'volume=8dB',
+          'volume=10dB',
           fallbackLimiter
         ],
         encoder: [
@@ -1012,14 +1113,15 @@ class Sticker {
         );
       }
 
-      if (
-        info.duration !== null &&
-        info.duration > MAX_SECONDS + 0.05
-      ) {
-        throw new StickerError(
-          'El video no debe durar más de 15 segundos.'
-        );
-      }
+      info.duration = await this.#checkDuration(
+        raw,
+        info
+      );
+
+      console.log(
+        `[sticker2] Video: ${info.duration.toFixed(3)}s | ` +
+        `Contenedor: ${info.formatDuration ?? 'desconocido'}s`
+      );
 
       const result = await this.#fit(
         raw,
