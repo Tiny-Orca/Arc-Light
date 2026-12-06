@@ -62,14 +62,25 @@ const flushBatch = async key => {
   const members = meta?.participants?.length || 0;
   const tags = jids.map(j => `@${j.split(':')[0].split('@')[0]}`).join(', ');
   const plural = jids.length > 1;
+  const divider = personality.menu?.divider;
+  const e1 = personality.emoji('🍙');
+  const e2 = personality.emoji('🌳');
+  const e3 = personality.emoji('✨');
 
-  const caption = action === 'add'
+  const line = action === 'add'
     ? (plural
-      ? `¡Hola ${tags}! Bienvenidos a *${groupName}*, qué bueno tenerlos por aquí. Ya somos ${members} miembros.`
-      : `¡Hola ${tags}! Bienvenido/a a *${groupName}*, qué bueno tenerte por aquí. Ya somos ${members} miembros.`)
-    : (plural
-      ? `¡Hasta luego ${tags}! Gracias por haber sido parte de *${groupName}*, ahora quedamos ${members} miembros.`
-      : `¡Hasta luego ${tags}! Gracias por haber sido parte de *${groupName}*, ahora quedamos ${members} miembros.`);
+      ? `${e1} ¡Hola ${tags}! Bienvenidos a *${groupName}*, qué bueno tenerlos por aquí ${e3}`
+      : `${e1} ¡Hola ${tags}! Bienvenido/a a *${groupName}*, qué bueno tenerte por aquí ${e3}`)
+    : `${e1} ¡Hasta luego ${tags}! Gracias por haber sido parte de *${groupName}* ${e3}`;
+
+  const caption = [
+    divider,
+    line,
+    action === 'add'
+      ? `> ${e2} Ya somos *${members}* miembros en el grupo.`
+      : `> ${e2} Ahora quedamos *${members}* miembros en el grupo.`,
+    divider,
+  ].filter(Boolean).join('\n');
 
   const image = await getAvatar(sock, jids, personality.menu?.image);
   await bot.send(id, { image, caption, mentions: jids }).catch(() => {});
@@ -102,15 +113,14 @@ export default {
       }
       existing.timer = setTimeout(() => void flushBatch(key), BATCH_MS);
     } else {
-      const entry = {
+      pending.set(key, {
         bot,
         id,
         action,
         personality,
         jids: [...new Set(jids)],
         timer: setTimeout(() => void flushBatch(key), BATCH_MS),
-      };
-      pending.set(key, entry);
+      });
     }
   },
 };
