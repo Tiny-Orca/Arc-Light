@@ -36,7 +36,7 @@ export default {
         result = await run(code);
       }
       const out = typeof result === 'string' ? result : inspect(result, { depth: 2 });
-      await m.reply(`${personality.emoji('✅')} *Resultado:*\n\`\`\`\n${(out || 'undefined').slice(0, 60000)}\n\`\`\``);
+      await m.reply(`${personality.emoji('🦖')} *Resultado:*\n\n${(out || 'undefined').slice(0, 60000)}\n`);
     } catch (err) {
       await m.reply(`${personality.emoji('❌')} *Error:*\n\`\`\`\n${err?.stack ?? err}\n\`\`\``);
     }
