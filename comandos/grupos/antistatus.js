@@ -16,8 +16,8 @@ export default {
       db.updateGroup(m.chat, { antistatus });
       await m.react('✅');
       return m.reply(
-        `${e1} *Anti-Status ${antistatus ? 'activado' : 'desactivado'}* ${e3}\n` +
-        `> ${e2} ${antistatus ? 'Las menciones de estado serán eliminadas.' : 'Ya no se bloquearán menciones de estado.'}`
+        `${e1} *Anti-Status* ${antistatus ? 'activado' : 'desactivado'}; ` +
+        `${antistatus ? 'las menciones de estado serán eliminadas' : 'ya no se bloquearán menciones de estado'} ${e3}`
       );
     }
 

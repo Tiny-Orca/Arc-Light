@@ -18,10 +18,9 @@ export default {
       const next = opt === 'on' ? mode : (group.antilink === mode || opt === 'off' ? false : group.antilink);
       db.updateGroup(m.chat, { antilink: next });
       await m.react('✅');
-      const label = mode === 'all' ? 'Todo enlace' : 'WhatsApp';
+      const label = mode === 'all' ? 'todo tipo de enlaces' : 'enlaces de WhatsApp';
       return m.reply(
-        `${e1} *Anti-Link (${label}) ${opt === 'on' ? 'activado' : 'desactivado'}* ${e3}\n` +
-        `> ${e2} Modo: *--${mode}*`
+        `${e1} *Anti-Link* (${label}, *--${mode}*) ${opt === 'on' ? 'activado' : 'desactivado'} en este grupo ${e3}`
       );
     }
 

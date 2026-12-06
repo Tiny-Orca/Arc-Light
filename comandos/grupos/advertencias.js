@@ -16,10 +16,11 @@ export default {
       db.updateGroup(m.chat, { advertencias });
       await m.react('✅');
       return m.reply(
-        `${e1} *Advertencias ${advertencias ? 'activadas' : 'desactivadas'}* ${e3}\n` +
+        `${e1} *Advertencias ${advertencias ? 'activadas' : 'desactivadas'}*; ` +
         (advertencias
-          ? `> ${e2} Al superar las *3* advertencias el usuario será eliminado.`
-          : `> ${e2} Los infractores serán eliminados inmediatamente.`)
+          ? 'al superar las *3* advertencias el usuario será expulsado'
+          : 'los infractores serán expulsados inmediatamente') +
+        ` ${e3}`
       );
     }
 
