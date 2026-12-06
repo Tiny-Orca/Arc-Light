@@ -109,7 +109,7 @@ const flushBatch = async key => {
       ? `> ${e2} Ya somos *${members}* miembros en el grupo.`
       : `> ${e2} Ahora quedamos *${members}* miembros en el grupo.`,
     divider,
-    '> Puedes usar .menu para ver todos los comandos disponibles',
+    '> @ *Puedes usar .menu para ver todos los comandos disponibles*',
   ].filter(Boolean).join('\n');
 
   const image = await getAvatar(sock, jids, personality.menu?.image);
