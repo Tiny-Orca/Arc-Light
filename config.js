@@ -23,4 +23,6 @@ globalThis.api = (path, params = {}, opts = {}) => {
   });
 };
 
+Object.assign(globalThis, config, { config });
+
 export default config;
