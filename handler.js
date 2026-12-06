@@ -30,6 +30,7 @@ export class CommandHandler {
   }
 
   async loadPlugins(dir = this.#commandsDir) {
+    await import(`./config.js?t=${Date.now()}`);
     this.#commands.clear();
     this.#aliases.clear();
     this.#hooks = [];
