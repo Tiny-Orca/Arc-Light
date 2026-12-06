@@ -93,7 +93,7 @@ export class DatabaseManager {
 
   getGroup(jid) {
     const row = this.#stmts.getGroup.get(jid);
-    const defaults = { antilink: false, welcome: false, banned: false };
+    const defaults = { antilink: false, welcome: true, bye: true, banned: false };
     return row ? { ...defaults, ...JSON.parse(row.settings) } : defaults;
   }
 

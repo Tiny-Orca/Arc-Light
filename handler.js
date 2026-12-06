@@ -120,8 +120,14 @@ export class CommandHandler {
     });
   }
 
-  handleParticipants(_bot, { id }) {
-    serializer.invalidateGroup(id);
+  async handleParticipants(bot, update) {
+    serializer.invalidateGroup(update.id);
+    const group = db.getGroup(update.id);
+    const personality = resolvePersonality(group?.personality, 'welcome');
+    for (const hook of this.#hooks) {
+      if (typeof hook.onParticipants !== 'function') continue;
+      await hook.onParticipants(bot, update, { db, utils, personality });
+    }
   }
 
   get commands() {
