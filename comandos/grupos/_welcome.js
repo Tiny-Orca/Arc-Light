@@ -1,21 +1,31 @@
 import { spawn } from 'child_process';
 import { personalityImage } from '../../libreria/personalidades.js';
 
-const AUDIO_WELCOME = 'https://u.pone.rs/cznldzjp.mp3';
-const AUDIO_BYE = 'https://u.pone.rs/yehaores.mp3';
+const WELCOME_AUDIOS = [
+  { url: 'https://u.pone.rs/cznldzjp.mp3', ogg: false },
+  { url: 'https://u.pone.rs/qnqcdjab.ogg', ogg: true },
+];
+
+const BYE_AUDIOS = [
+  { url: 'https://u.pone.rs/yehaores.mp3', ogg: false },
+  { url: 'https://u.pone.rs/eaglcjxl.ogg', ogg: true, maxSec: 43 },
+];
+
 const BATCH_MS = 2500;
 const pending = new Map();
 
-const toOpus = buf => new Promise((resolve, reject) => {
-  const ff = spawn('ffmpeg', [
+const toOpus = (buf, maxSec) => new Promise((resolve, reject) => {
+  const args = [
     '-i', 'pipe:0',
+    ...(maxSec ? ['-t', String(maxSec)] : []),
     '-vn',
     '-c:a', 'libopus',
     '-b:a', '64k',
     '-vbr', 'on',
     '-f', 'ogg',
     'pipe:1',
-  ]);
+  ];
+  const ff = spawn('ffmpeg', args);
   const out = [];
   ff.stdout.on('data', chunk => out.push(chunk));
   ff.on('error', reject);
@@ -23,16 +33,19 @@ const toOpus = buf => new Promise((resolve, reject) => {
   ff.stdin.end(buf);
 });
 
-const getOpusAudio = async url => {
+const getOpusAudio = async ({ url, ogg, maxSec }) => {
   const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`Audio ${res.status}`);
   const raw = Buffer.from(await res.arrayBuffer());
+  if (ogg && !maxSec) return { audio: raw, mimetype: 'audio/ogg; codecs=opus' };
   try {
-    return { audio: await toOpus(raw), mimetype: 'audio/ogg; codecs=opus' };
+    return { audio: await toOpus(raw, maxSec), mimetype: 'audio/ogg; codecs=opus' };
   } catch {
-    return { audio: raw, mimetype: 'audio/mpeg' };
+    return { audio: raw, mimetype: ogg ? 'audio/ogg; codecs=opus' : 'audio/mpeg' };
   }
 };
+
+const pick = list => list[Math.floor(Math.random() * list.length)];
 
 const getAvatar = async (sock, jids, menuImg) => {
   for (const jid of jids) {
@@ -86,7 +99,8 @@ const flushBatch = async key => {
   await bot.send(id, { image, caption, mentions: jids }).catch(() => {});
 
   try {
-    const { audio, mimetype } = await getOpusAudio(action === 'add' ? AUDIO_WELCOME : AUDIO_BYE);
+    const item = pick(action === 'add' ? WELCOME_AUDIOS : BYE_AUDIOS);
+    const { audio, mimetype } = await getOpusAudio(item);
     await bot.send(id, { audio, mimetype, ptt: true });
   } catch {}
 };
@@ -96,8 +110,10 @@ export default {
     const { id, participants = [], action } = update;
     if (action !== 'add' && action !== 'remove') return;
     const group = db.getGroup(id);
-    if (action === 'add' && !group.welcome) return;
-    if (action === 'remove' && !group.bye) return;
+    const enabled = action === 'add'
+      ? (group.welcomeSet ? group.welcome : true)
+      : (group.byeSet ? group.bye : true);
+    if (!enabled) return;
 
     const jids = participants
       .map(e => (typeof e === 'string' ? e : (e?.id || e?.phoneNumber || e?.jid)))
