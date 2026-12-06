@@ -10,7 +10,7 @@ export default {
 
     await m.react('🕓');
     try {
-      const { buffer, contentType } = await safeDownload(url, { maxBytes: 25 * 1024 * 1024 });
+      const { buffer, contentType } = await safeDownload(url, { maxBytes: 1024 * 1024 * 1024 });
       if (!buffer?.length) throw new Error('La URL devolvió un contenido vacío.');
 
       const type = detectFileType(buffer, contentType);
@@ -62,7 +62,7 @@ export default {
   },
 };
 
-const MAX_BYTES_DEFAULT = 25 * 1024 * 1024;
+const MAX_BYTES_DEFAULT = 1024 * 1024 * 1024;
 
 const isPrivateHost = hostname => {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
@@ -89,7 +89,7 @@ const safeDownload = async (rawUrl, { maxBytes = MAX_BYTES_DEFAULT } = {}) => {
       accept: '*/*',
     },
     redirect: 'follow',
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(300000),
   });
 
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
