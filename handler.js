@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import config from './config.js';
+import './config.js';
 import db from './libreria/db.js';
 import serializer from './libreria/utils2.js';
 import utils from './libreria/utils.js';
@@ -15,7 +15,7 @@ export class CommandHandler {
   #commandsDir;
 
   constructor(opts = {}) {
-    this.#commandsDir = opts.commandsDir || config.commandsDir;
+    this.#commandsDir = opts.commandsDir || globalThis.commandsDir;
   }
 
   #scanFiles(dir) {
@@ -57,7 +57,7 @@ export class CommandHandler {
   }
 
   #matchPrefix(body) {
-    return config.prefixes.find(p => body.startsWith(p)) || null;
+    return globalThis.prefixes.find(p => body.startsWith(p)) || null;
   }
 
   #checkCooldown(sender, cmdName, cooldownMs) {

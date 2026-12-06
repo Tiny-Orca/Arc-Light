@@ -9,7 +9,6 @@ import {
   prepareWAMessageMedia,
   generateWAMessageFromContent
 } from 'bugleys';
-import config from '../../config.js';
 
 const MAX_SECONDS = 15;
 const MAX_BYTES = 850 * 1024;

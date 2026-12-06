@@ -7,13 +7,13 @@ greetings: {
 }, */
 
 import { readFile } from 'node:fs/promises';
-import config from '../config.js';
+import '../config.js';
 
 const personalities = {
   default: {
-    get name() { return config.botName; },
+    get name() { return globalThis.botName; },
     menu: {
-      get image() { return config.img; },
+      get image() { return globalThis.img; },
     },
   },
   marin: {

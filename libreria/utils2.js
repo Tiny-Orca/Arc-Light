@@ -1,5 +1,5 @@
 import { getContentType } from 'bugleys';
-import config from '../config.js';
+import '../config.js';
 import utils from './utils.js';
 
 export class MessageSerializer {
@@ -120,7 +120,7 @@ export class MessageSerializer {
           isGroup ? rawMsg.key.participantAlt : rawMsg.key.remoteJidAlt,
           participants,
         );
-    const isOwner = config.owners.includes(senderInfo.number) || Boolean(rawMsg.key.fromMe);
+    const isOwner = globalThis.owners.includes(senderInfo.number) || Boolean(rawMsg.key.fromMe);
     const msgNode = content[type];
     const contextInfo = msgNode?.contextInfo || {};
     let isAdmin = false;
