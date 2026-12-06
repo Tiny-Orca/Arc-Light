@@ -78,12 +78,11 @@ export class CommandHandler {
   async handleMessage(bot, rawMsg) {
     const m = await serializer.serialize(bot, rawMsg);
     if (!m) return;
-    const user = db.getUser(m.sender);
     const group = m.isGroup ? db.getGroup(m.chat) : null;
     for (const hook of this.#hooks) {
       const fn = hook.before || hook.execute;
       if (typeof fn !== 'function') continue;
-      const stop = await fn(m, { bot, db, utils, group, user });
+      const stop = await fn(m, { bot, db, utils, group });
       if (stop === true) return;
     }
     const prefix = this.#matchPrefix(m.body);
@@ -94,6 +93,7 @@ export class CommandHandler {
     const cmdName = this.#aliases.get(invoked) || invoked;
     const cmd = this.#commands.get(cmdName);
     if (!cmd) return;
+    const user = db.getUser(m.sender);
     if (!m.isOwner && (user.banned || group?.banned)) return;
     const personality = resolvePersonality(group?.personality, cmd.name);
     const react = m.react;

@@ -4,14 +4,22 @@ import { DatabaseSync } from 'node:sqlite';
 import { BufferJSON, initAuthCreds, proto } from 'bugleys';
 import config from '../config.js';
 
+const MAX_CACHE = 500;
+const FLUSH_DELAY_MS = 1000;
+
 export class DatabaseManager {
   #db;
   #stmts;
+  #groupCache = new Map();
+  #userCache = new Map();
+  #dirtyGroups = new Set();
+  #dirtyUsers = new Set();
+  #flushTimer = null;
 
   constructor(dbPath = config.dbPath || './patiu.db') {
     fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
     this.#db = new DatabaseSync(dbPath);
-    this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -4000; PRAGMA temp_store = MEMORY;');
     this.#initSchema();
     this.#prepareStatements();
   }
@@ -91,31 +99,100 @@ export class DatabaseManager {
     this.#db.exec('DELETE FROM auth_state');
   }
 
+  #cacheSet(cache, key, value) {
+    if (cache.has(key)) cache.delete(key);
+    cache.set(key, value);
+    if (cache.size > MAX_CACHE) {
+      const oldest = cache.keys().next().value;
+      if (!this.#dirtyGroups.has(oldest) && !this.#dirtyUsers.has(oldest)) {
+        cache.delete(oldest);
+      }
+    }
+  }
+
+  #scheduleFlush() {
+    if (this.#flushTimer) return;
+    this.#flushTimer = setTimeout(() => {
+      this.#flushTimer = null;
+      this.flush();
+    }, FLUSH_DELAY_MS);
+    this.#flushTimer.unref?.();
+  }
+
+  flush() {
+    if (!this.#db?.isOpen) return;
+    if (!this.#dirtyGroups.size && !this.#dirtyUsers.size) return;
+    this.#db.exec('BEGIN');
+    try {
+      for (const jid of this.#dirtyGroups) {
+        const data = this.#groupCache.get(jid);
+        if (data) this.#stmts.setGroup.run(jid, JSON.stringify(data));
+      }
+      for (const jid of this.#dirtyUsers) {
+        const data = this.#userCache.get(jid);
+        if (data) this.#stmts.setUser.run(jid, JSON.stringify(data));
+      }
+      this.#db.exec('COMMIT');
+      this.#dirtyGroups.clear();
+      this.#dirtyUsers.clear();
+    } catch (err) {
+      this.#db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   getGroup(jid) {
+    if (this.#groupCache.has(jid)) return this.#groupCache.get(jid);
     const row = this.#stmts.getGroup.get(jid);
     const defaults = { antilink: false, welcome: true, bye: true, banned: false };
-    return row ? { ...defaults, ...JSON.parse(row.settings) } : defaults;
+    const data = row ? { ...defaults, ...JSON.parse(row.settings) } : defaults;
+    this.#cacheSet(this.#groupCache, jid, data);
+    return data;
   }
 
   updateGroup(jid, patch) {
     const updated = { ...this.getGroup(jid), ...patch };
+    this.#cacheSet(this.#groupCache, jid, updated);
     this.#stmts.setGroup.run(jid, JSON.stringify(updated));
+    this.#dirtyGroups.delete(jid);
     return updated;
   }
 
+  recordActivity(groupJid, userJid, msgType) {
+    const group = this.getGroup(groupJid);
+    if (!group.users) group.users = {};
+    let entry = group.users[userJid];
+    if (!entry) {
+      entry = { messages: 0 };
+      group.users[userJid] = entry;
+    }
+    entry.messages = (entry.messages || 0) + 1;
+    entry[msgType] = (entry[msgType] || 0) + 1;
+    this.#dirtyGroups.add(groupJid);
+    this.#scheduleFlush();
+  }
+
   getUser(jid) {
+    if (this.#userCache.has(jid)) return this.#userCache.get(jid);
     const row = this.#stmts.getUser.get(jid);
     const defaults = { banned: false, warnings: 0, commandsUsed: 0 };
-    return row ? { ...defaults, ...JSON.parse(row.data) } : defaults;
+    const data = row ? { ...defaults, ...JSON.parse(row.data) } : defaults;
+    this.#cacheSet(this.#userCache, jid, data);
+    return data;
   }
 
   updateUser(jid, patch) {
     const updated = { ...this.getUser(jid), ...patch };
+    this.#cacheSet(this.#userCache, jid, updated);
     this.#stmts.setUser.run(jid, JSON.stringify(updated));
+    this.#dirtyUsers.delete(jid);
     return updated;
   }
 
   close() {
+    clearTimeout(this.#flushTimer);
+    this.#flushTimer = null;
+    try { this.flush(); } catch {}
     if (this.#db?.isOpen) this.#db.close();
   }
 }

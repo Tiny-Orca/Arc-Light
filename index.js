@@ -11,9 +11,10 @@ import { rm } from 'fs/promises';
 import config from './config.js';
 import db from './libreria/db.js';
 import handler from './handler.js';
+import serializer from './libreria/utils2.js';
 
 const SESSION_DIR = './Sessions/Owner';
-const MSG_LIMIT = 500;
+const MSG_LIMIT = 200;
 const logger = pino({ level: 'silent' });
 const onlyDigits = (value) => String(value ?? '').replace(/\D/g, '');
 
@@ -108,6 +109,9 @@ export class WhatsAppBot {
       },
       markOnlineOnConnect: this.#config.connection?.markOnlineOnConnect ?? false,
       syncFullHistory: false,
+      generateHighQualityLinkPreview: false,
+      shouldIgnoreJid: (jid) => jid === 'status@broadcast' || jid?.endsWith('@newsletter'),
+      cachedGroupMetadata: async (jid) => serializer.getCachedGroup(jid),
       getMessage: async (key) => this.#msgStore.get(`${key.remoteJid}:${key.id}`),
     });
 
@@ -141,16 +145,24 @@ export class WhatsAppBot {
 
     sock.ev.on('messages.upsert', ({ messages, type }) => {
       for (const msg of messages) {
-        if (!msg.message) continue;
+        const jid = msg.key?.remoteJid;
+        if (!msg.message || !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
         this.#remember(msg.key, msg.message);
-        if (type !== 'notify' || msg.key.fromMe || msg.key.remoteJid === 'status@broadcast') continue;
+        if (type !== 'notify' || msg.key.fromMe) continue;
         this.#stats.messagesIn++;
         void this.#safeRun('Handler', () => this.#handler?.handleMessage?.(this, msg));
       }
     });
 
     sock.ev.on('group-participants.update', (update) => {
+      serializer.invalidateGroup(update.id);
       void this.#safeRun('GroupEvent', () => this.#handler?.handleParticipants?.(this, update));
+    });
+
+    sock.ev.on('groups.update', (updates) => {
+      for (const u of updates) {
+        if (u?.id) serializer.invalidateGroup(u.id);
+      }
     });
   }
 

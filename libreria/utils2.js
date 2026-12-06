@@ -4,7 +4,11 @@ import utils from './utils.js';
 
 export class MessageSerializer {
   #groupCache = new Map();
+  #lidCache = new Map();
+  #botUserCache = { key: '', value: null };
   #cacheTtlMs;
+  #maxGroups = 200;
+  #maxLids = 1000;
   #mediaMap = {
     imageMessage: 'image',
     videoMessage: 'video',
@@ -14,7 +18,7 @@ export class MessageSerializer {
   };
 
   constructor(opts = {}) {
-    this.#cacheTtlMs = opts.cacheTtlMs ?? 60_000;
+    this.#cacheTtlMs = opts.cacheTtlMs ?? 30_000;
   }
 
   /* #unwrapMessage(message) {
@@ -73,30 +77,66 @@ export class MessageSerializer {
     if (cached && Date.now() - cached.ts < this.#cacheTtlMs) return cached.data;
     try {
       const data = await sock.groupMetadata(jid);
+      if (this.#groupCache.has(jid)) this.#groupCache.delete(jid);
       this.#groupCache.set(jid, { data, ts: Date.now() });
+      if (this.#groupCache.size > this.#maxGroups) {
+        this.#groupCache.delete(this.#groupCache.keys().next().value);
+      }
       return data;
     } catch {
-      return null;
+      return cached?.data || null;
     }
   }
 
+  getCachedGroup(jid) {
+    const cached = this.#groupCache.get(jid);
+    if (!cached || Date.now() - cached.ts >= this.#cacheTtlMs) return undefined;
+    return cached.data;
+  }
+
   #matchParticipant(participants, { jid, lid }) {
-    return participants.find(p => {
-      const ids = [p.id, p.phoneNumber, p.lid].filter(Boolean).map(x => utils.normalizeJid(x));
-      return (jid && ids.includes(jid)) || (lid && ids.includes(lid));
-    });
+    for (let i = 0; i < participants.length; i++) {
+      const p = participants[i];
+      if (p.id) {
+        const n = utils.normalizeJid(p.id);
+        if ((jid && n === jid) || (lid && n === lid)) return p;
+      }
+      if (p.phoneNumber) {
+        const n = utils.normalizeJid(p.phoneNumber);
+        if ((jid && n === jid) || (lid && n === lid)) return p;
+      }
+      if (p.lid) {
+        const n = utils.normalizeJid(p.lid);
+        if ((jid && n === jid) || (lid && n === lid)) return p;
+      }
+    }
+    return undefined;
+  }
+
+  #setLidCache(k, v) {
+    if (!k || !v) return;
+    if (this.#lidCache.has(k)) this.#lidCache.delete(k);
+    this.#lidCache.set(k, v);
+    if (this.#lidCache.size > this.#maxLids) {
+      this.#lidCache.delete(this.#lidCache.keys().next().value);
+    }
   }
 
   async #resolveUser(sock, primary = '', alt = '', participants = []) {
     const cands = [primary, alt].filter(Boolean).map(x => utils.normalizeJid(x));
     let jid = cands.find(x => utils.isPn(x)) || '';
     let lid = cands.find(x => utils.isLid(x)) || '';
+    if (!jid && lid && this.#lidCache.has(lid)) jid = this.#lidCache.get(lid);
+    if (!lid && jid && this.#lidCache.has(jid)) lid = this.#lidCache.get(jid);
     if ((!jid || !lid) && participants.length) {
       const part = this.#matchParticipant(participants, { jid, lid });
       if (part) {
-        const pIds = [part.id, part.phoneNumber, part.lid].filter(Boolean).map(x => utils.normalizeJid(x));
-        if (!jid) jid = pIds.find(x => utils.isPn(x)) || '';
-        if (!lid) lid = pIds.find(x => utils.isLid(x)) || '';
+        for (const raw of [part.id, part.phoneNumber, part.lid]) {
+          if (!raw) continue;
+          const n = utils.normalizeJid(raw);
+          if (!jid && utils.isPn(n)) jid = n;
+          else if (!lid && utils.isLid(n)) lid = n;
+        }
       }
     }
     const map = sock?.signalRepository?.lidMapping;
@@ -114,8 +154,22 @@ export class MessageSerializer {
         } catch {}
       }
     }
+    if (jid && lid) {
+      this.#setLidCache(jid, lid);
+      this.#setLidCache(lid, jid);
+    }
     const resolved = jid || lid || utils.normalizeJid(primary);
     return { jid: resolved, lid: lid || null, number: utils.extractNumber(resolved) };
+  }
+
+  async #getBotUser(sock, participants) {
+    const key = `${sock?.user?.id || ''}|${sock?.user?.lid || ''}`;
+    if (key !== '|' && this.#botUserCache.key === key && this.#botUserCache.value) {
+      return this.#botUserCache.value;
+    }
+    const value = await this.#resolveUser(sock, sock?.user?.id, sock?.user?.lid, participants);
+    if (key !== '|') this.#botUserCache = { key, value };
+    return value;
   }
 
   invalidateGroup(jid) {
@@ -131,7 +185,7 @@ export class MessageSerializer {
     const isGroup = chat.endsWith('@g.us');
     const groupMetadata = isGroup && sock ? await this.#getGroupMeta(sock, chat) : null;
     const participants = groupMetadata?.participants || [];
-    const botUser = await this.#resolveUser(sock, sock?.user?.id, sock?.user?.lid, participants);
+    const botUser = await this.#getBotUser(sock, participants);
     const senderInfo = rawMsg.key.fromMe
       ? botUser
       : await this.#resolveUser(

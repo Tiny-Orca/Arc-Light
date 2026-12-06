@@ -17,6 +17,7 @@ const BYE_AUDIOS = [
 
 const BATCH_MS = 2500;
 const pending = new Map();
+const audioCache = new Map();
 
 const toOpus = async (buf, maxSec, ext) => {
   const id = crypto.randomUUID();
@@ -49,16 +50,23 @@ const toOpus = async (buf, maxSec, ext) => {
 };
 
 const getOpusAudio = async ({ url, ogg, maxSec }) => {
+  if (audioCache.has(url)) return audioCache.get(url);
   const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
   if (!res.ok) throw new Error(`Audio ${res.status}`);
   const raw = Buffer.from(await res.arrayBuffer());
-  if (ogg && !maxSec) return { audio: raw, mimetype: 'audio/ogg; codecs=opus' };
-  try {
-    return { audio: await toOpus(raw, maxSec, ogg ? 'ogg' : 'mp3'), mimetype: 'audio/ogg; codecs=opus' };
-  } catch (err) {
-    console.warn('[welcome] ffmpeg fallback:', err.message);
-    return { audio: raw, mimetype: ogg ? 'audio/ogg; codecs=opus' : 'audio/mpeg' };
+  let result;
+  if (ogg && !maxSec) {
+    result = { audio: raw, mimetype: 'audio/ogg; codecs=opus' };
+  } else {
+    try {
+      result = { audio: await toOpus(raw, maxSec, ogg ? 'ogg' : 'mp3'), mimetype: 'audio/ogg; codecs=opus' };
+    } catch (err) {
+      console.warn('[welcome] ffmpeg fallback:', err.message);
+      result = { audio: raw, mimetype: ogg ? 'audio/ogg; codecs=opus' : 'audio/mpeg' };
+    }
   }
+  audioCache.set(url, result);
+  return result;
 };
 
 const pick = list => list[Math.floor(Math.random() * list.length)];
