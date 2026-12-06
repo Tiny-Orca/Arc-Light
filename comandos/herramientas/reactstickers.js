@@ -20,7 +20,7 @@ async function sendStickerReact(sock, chat, parentMessageKey, base64) {
 }
 
 export default {
-  name: 'sreact',
+  name: 'reacts',
   aliases: ['sreaccion', 'stickreact'],
   description: 'Guarda stickers y reacciona con ellos a mensajes.',
   async before(m, { bot, db }) {
@@ -52,9 +52,9 @@ export default {
 
     if (sub === 'save' || sub === 'add') {
       if (m.quoted?.type !== 'stickerMessage') {
-        return m.reply(`> ${personality.emoji('ðŸŒ³')} Cita un sticker para guardarlo.\nEjemplo: *${prefix}sreact save* feliz`);
+        return m.reply(`> ${personality.emoji('ðŸŒ³')} Cita un sticker para guardarlo.\nEjemplo: *${prefix}reacts save* feliz`);
       }
-      if (!name) return m.reply(`> ${personality.emoji('ðŸŒ³')} Escribe un nombre o emoji.\nEjemplo: *${prefix}sreact save* ðŸ˜Ž`);
+      if (!name) return m.reply(`> ${personality.emoji('ðŸŒ³')} Escribe un nombre o emoji.\nEjemplo: *${prefix}reacts save* ðŸ˜Ž`);
       if (stickers[name]) return m.reply(`> ${personality.emoji('ðŸŒ³')} Ya existe un sticker guardado como *${name}*.`);
       await m.react('ðŸ•“');
       try {
@@ -90,10 +90,10 @@ export default {
     const key = args[0]?.trim();
     if (!key) {
       return m.reply(
-        `> ${personality.emoji('ðŸŒ³')} *Uso de ${prefix}sreact*\n` +
-        `â€¢ *${prefix}sreact save <nombre>* (citando sticker)\n` +
-        `â€¢ *${prefix}sreact <nombre>* (citando mensaje)\n` +
-        `â€¢ *${prefix}sreact list* Â· *del <nombre>* Â· *on/off*`
+        `> ${personality.emoji('ðŸŒ³')} *Uso de ${prefix}reacts*\n` +
+        `â€¢ *${prefix}reacts save <nombre>* (citando sticker)\n` +
+        `â€¢ *${prefix}reacts <nombre>* (citando mensaje)\n` +
+        `â€¢ *${prefix}reacts list* Â· *del <nombre>* Â· *on/off*`
       );
     }
     if (!stickers[key]) return m.reply(`> ${personality.emoji('ðŸŒ³')} No tienes guardado el sticker *${key}*.`);
