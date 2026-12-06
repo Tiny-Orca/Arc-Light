@@ -189,6 +189,13 @@ export class DatabaseManager {
     return updated;
   }
 
+  recordCommand(jid) {
+    const user = this.getUser(jid);
+    user.commandsUsed = (user.commandsUsed || 0) + 1;
+    this.#dirtyUsers.add(jid);
+    this.#scheduleFlush();
+  }
+
   close() {
     clearTimeout(this.#flushTimer);
     this.#flushTimer = null;

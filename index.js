@@ -109,6 +109,7 @@ export class WhatsAppBot {
       },
       markOnlineOnConnect: this.#config.connection?.markOnlineOnConnect ?? false,
       syncFullHistory: false,
+      shouldSyncHistoryMessage: () => false,
       generateHighQualityLinkPreview: false,
       shouldIgnoreJid: (jid) => jid === 'status@broadcast' || jid?.endsWith('@newsletter'),
       cachedGroupMetadata: async (jid) => serializer.getCachedGroup(jid),

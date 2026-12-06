@@ -185,15 +185,17 @@ export class MessageSerializer {
     const isGroup = chat.endsWith('@g.us');
     const groupMetadata = isGroup && sock ? await this.#getGroupMeta(sock, chat) : null;
     const participants = groupMetadata?.participants || [];
-    const botUser = await this.#getBotUser(sock, participants);
-    const senderInfo = rawMsg.key.fromMe
-      ? botUser
-      : await this.#resolveUser(
-          sock,
-          isGroup ? rawMsg.key.participant : chat,
-          isGroup ? rawMsg.key.participantAlt : rawMsg.key.remoteJidAlt,
-          participants,
-        );
+    const [botUser, senderInfo] = await Promise.all([
+      this.#getBotUser(sock, participants),
+      rawMsg.key.fromMe
+        ? this.#getBotUser(sock, participants)
+        : this.#resolveUser(
+            sock,
+            isGroup ? rawMsg.key.participant : chat,
+            isGroup ? rawMsg.key.participantAlt : rawMsg.key.remoteJidAlt,
+            participants,
+          ),
+    ]);
     const isOwner = globalThis.owners.includes(senderInfo.number) || Boolean(rawMsg.key.fromMe);
     const msgNode = content[type];
     const contextInfo = msgNode?.contextInfo || {};

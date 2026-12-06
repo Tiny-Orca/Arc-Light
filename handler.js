@@ -75,7 +75,41 @@ export class CommandHandler {
     return 0;
   }
 
+  #quickCommandText(message) {
+    let cur = message;
+    for (let i = 0; i < 4 && cur && typeof cur === 'object'; i++) {
+      if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+      else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
+      else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+      else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
+      else break;
+    }
+    if (!cur || typeof cur !== 'object') return '';
+    return (
+      cur.conversation ||
+      cur.extendedTextMessage?.text ||
+      cur.imageMessage?.caption ||
+      cur.videoMessage?.caption ||
+      ''
+    ).trim();
+  }
+
+  #isCommandText(text) {
+    if (!text) return false;
+    const prefix = this.#matchPrefix(text);
+    if (!prefix) return false;
+    const invoked = text.slice(prefix.length).trim().split(/\s+/, 1)[0]?.toLowerCase();
+    if (!invoked) return false;
+    const cmdName = this.#aliases.get(invoked) || invoked;
+    return this.#commands.has(cmdName);
+  }
+
   async handleMessage(bot, rawMsg) {
+    let alreadyRead = false;
+    if (this.#isCommandText(this.#quickCommandText(rawMsg.message))) {
+      alreadyRead = true;
+      bot.sock?.readMessages([rawMsg.key]).catch(() => {});
+    }
     const m = await serializer.serialize(bot, rawMsg);
     if (!m) return;
     const group = m.isGroup ? db.getGroup(m.chat) : null;
@@ -95,18 +129,18 @@ export class CommandHandler {
     if (!cmd) return;
     const user = db.getUser(m.sender);
     if (!m.isOwner && (user.banned || group?.banned)) return;
+    if (!alreadyRead) m.read().catch(() => {});
     const personality = resolvePersonality(group?.personality, cmd.name);
     const react = m.react;
     m.react = emoji => react(personality.emoji(emoji));
     const marker = personality.emoji('🌳');
-    m.read().catch(() => {});
     if (cmd.owner && !m.isOwner) return m.reply(`> ${marker} El comando está reservado para el dueño.`);
     if (cmd.group && !m.isGroup) return m.reply(`> ${marker} Este comando solo funciona en grupos.`);
     if (cmd.private && m.isGroup) return m.reply(`> ${marker} Este comando actualmente no funciona en grupos.`);
     if (cmd.admin && !m.isAdmin) return m.reply(`> ${marker} Necesitas ser administrador para ejecutar esta solicitud.`);
     if (cmd.botAdmin && !m.isBotAdmin) return m.reply(`> ${marker} El bot necesita ser administrador.`);
     if (!m.isOwner && this.#checkCooldown(m.sender, cmd.name, cmd.cooldown ?? 0) > 0) return;
-    db.updateUser(m.sender, { commandsUsed: (user.commandsUsed || 0) + 1 });
+    db.recordCommand(m.sender);
     await cmd.execute(m, {
       bot,
       args,
