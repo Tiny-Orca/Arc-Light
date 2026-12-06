@@ -42,11 +42,9 @@ export class WhatsAppBot {
     await this.#handler?.loadPlugins?.();
     await this.#loadAuth();
 
-    // Restos de una vinculación incompleta: empezar limpio
     const { creds } = this.#auth.state;
     if (!creds.registered && !creds.account) await this.#resetAuth();
 
-    // El número se pide ANTES de abrir el socket, para que no caduque mientras escribes
     if (!this.#isLinked()) await this.#ensurePhone();
 
     await this.#connect();
@@ -118,14 +116,13 @@ export class WhatsAppBot {
   }
 
   #registerEvents(sock, saveCreds) {
-    let pairingRequested = false; // uno por socket
+    let pairingRequested = false;
 
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
       if (sock !== this.#sock) return;
       try {
-        // El evento "qr" indica que el socket ya está listo para pedir el código
         if (qr && !this.#isLinked() && !pairingRequested) {
           pairingRequested = true;
           const code = await sock.requestPairingCode(this.#phone);
@@ -148,7 +145,6 @@ export class WhatsAppBot {
         this.#remember(msg.key, msg.message);
         if (type !== 'notify' || msg.key.fromMe || msg.key.remoteJid === 'status@broadcast') continue;
         this.#stats.messagesIn++;
-        // Sin await: un comando lento no bloquea a los demás
         void this.#safeRun('Handler', () => this.#handler?.handleMessage?.(this, msg));
       }
     });
@@ -178,7 +174,6 @@ export class WhatsAppBot {
     const code = lastDisconnect?.error?.output?.statusCode;
     console.warn(`[Socket] Desconectado (${code}): ${lastDisconnect?.error?.message}`);
 
-    // Normal justo después de vincular: reconectar sin gastar intentos
     if (code === DisconnectReason.restartRequired) return this.#schedule(1000);
 
     if (code === DisconnectReason.connectionReplaced || code === DisconnectReason.forbidden) {
@@ -218,10 +213,14 @@ export class WhatsAppBot {
   #destroySocket() {
     const old = this.#sock;
     if (!old) return;
-    this.#sock = null; // los eventos del socket viejo quedan ignorados
+    this.#sock = null;
     try {
       old.end(undefined);
     } catch {}
+  }
+
+  getMessage(key) {
+    return this.#msgStore.get(`${key.remoteJid}:${key.id}`);
   }
 
   async send(jid, content, options = {}) {
