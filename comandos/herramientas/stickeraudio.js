@@ -1,9 +1,28 @@
-const findAudio = node =>
-  node?.audioStickerMessage?.message?.stickerMessage?.audioMessage ||
-  node?.message?.stickerMessage?.audioMessage ||
-  node?.stickerMessage?.audioMessage ||
-  node?.audioMessage ||
-  null;
+const findAudio = node => {
+  let cur = node;
+  for (let i = 0; i < 6 && cur && typeof cur === 'object'; i++) {
+    if (cur.audioMessage) return cur.audioMessage;
+    if (cur.stickerMessage?.audioMessage) return cur.stickerMessage.audioMessage;
+    const next =
+      cur.audioStickerMessage?.message ||
+      cur.ephemeralMessage?.message ||
+      cur.viewOnceMessage?.message ||
+      cur.viewOnceMessageV2?.message ||
+      cur.associatedChildMessage?.message ||
+      cur.editedMessage?.message ||
+      cur.message;
+    if (!next) break;
+    cur = next;
+  }
+  return null;
+};
+
+const extractEmbeddedOgg = buf => {
+  if (!Buffer.isBuffer(buf)) return null;
+  const idx = buf.indexOf('OggS');
+  if (idx < 0) return null;
+  return buf.subarray(idx);
+};
 
 export default {
   name: 'stickeraudio',
@@ -17,18 +36,28 @@ export default {
     const stored = bot.getMessage?.({ remoteJid: m.chat, id: m.quoted.id });
     const rawQuoted = m.msg?.contextInfo?.quotedMessage;
     const audioMsg = findAudio(m.quoted.msg) || findAudio(rawQuoted) || findAudio(stored);
-    if (!audioMsg || (!audioMsg.url && !audioMsg.directPath)) {
-      return m.reply(`> ${personality.emoji('🌳')} Ese sticker no contiene audio.`);
-    }
+
     await m.react('🕓');
     try {
-      const audio = await utils.downloadMediaBuffer(audioMsg, 'audio');
-      if (!audio?.length) throw new Error('El audio extraído está vacío.');
-      await m.reply({
-        audio,
-        mimetype: audioMsg.mimetype || 'audio/ogg; codecs=opus',
-        ptt: false,
-      });
+      let audio = null;
+      let mimetype = 'audio/ogg; codecs=opus';
+
+      if (audioMsg && (audioMsg.url || audioMsg.directPath)) {
+        audio = await utils.downloadMediaBuffer(audioMsg, 'audio');
+        mimetype = audioMsg.mimetype || mimetype;
+      } else {
+        const stickerBuf = await m.quoted.download?.().catch(() => null);
+        audio = extractEmbeddedOgg(stickerBuf);
+      }
+
+      if (!audio?.length) {
+        await m.react('❌');
+        return m.reply(
+          `> ${personality.emoji('🌳')} No se encontró audio en este sticker${!stored ? ' (si se envió antes de encender el bot, reenvía el sticker)' : ''}.`
+        );
+      }
+
+      await m.reply({ audio, mimetype, ptt: false });
       await m.react('✅');
     } catch (err) {
       await m.react('❌');
