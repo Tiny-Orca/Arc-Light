@@ -1,9 +1,9 @@
 /* Hola, Dejare esto para las proximas personalidades por si me olvido.
 greetings: {
-  madrugada: 'ðŸŒ‡ Disfruta la buena vista, Por cierto Â¿Porque tan temprano?',
-  manana: 'ðŸŒ… Hola buenos dÃ­as',
-  tarde: 'ðŸŒ Hasta ahora, Como va tu dÃ­a?',
-  noche: 'ðŸŒŒ Este dÃ­a debe ser muy cansado, Ve a descansar.',
+  madrugada: '🌇 Disfruta la buena vista, Por cierto ¿Porque tan temprano?',
+  manana: '🌅 Hola buenos días',
+  tarde: '🌁 Hasta ahora, Como va tu día?',
+  noche: '🌌 Este día debe ser muy cansado, Ve a descansar.',
 }, */
 
 import { readFile } from 'fs/promises';
@@ -19,28 +19,28 @@ const personalities = {
   marin: {
     name: 'Marin Kitagawa',
     menu: {
-      title: 'áŽ·á—á’áŽ¥á á¦áŽ¥á–á—áŽ¶á—á‡á—',
-      divider: 'â€¢â€”â€”â€”â€”â€”â€”â€¢Â°â€¢âœ¿â€¢Â°â€¢â€”â€”â€”â€”â€”â€”â€¢',
+      title: 'ᎷᏗᏒᎥᏁ ᏦᎥᏖᏗᎶᏗᏇᏗ',
+      divider: '•——————•°•✿•°•——————•',
       quote: 'Tienes que decir lo que sientes de verdad por tu propio bien.',
       image: new URL('./personalidades/marin.jpg', import.meta.url),
       labels: {
-        commands: 'ã€Œ ðŸŒ ã€*Comandos*',
-        version: 'ã€Œ ðŸ¤³ ã€*ActualizaciÃ³n*',
-        users: 'ã€Œ ðŸ‘©â€â¤ï¸â€ðŸ’‹â€ðŸ‘© ã€*Usuarios*',
+        commands: '「 🌁 」*Comandos*',
+        version: '「 🤳 」*Actualización*',
+        users: '「 👩‍❤️‍💋‍👩 」*Usuarios*',
       },
-      report: '> âœŽ Si deseas crear un reporte, ejecute el comando "report" o "reporte" y la organizaciÃ³n le atenderÃ¡.',
+      report: '> ✎ Si deseas crear un reporte, ejecute el comando "report" o "reporte" y la organización le atenderá.',
     },
-    emojis: { 'ðŸ•“': 'ðŸŒ¸', 'âœ…': 'ðŸ’–', 'âŒ': 'ðŸ’”', 'ðŸŒ³': 'âœ¿', 'ðŸ™': 'ðŸŽ€' },
+    emojis: { '🕓': '🌸', '✅': '💖', '❌': '💔', '🌳': '✿', '🍙': '🎀' },
     commands: {
-      adapter: { emojis: { 'âœ…': 'ðŸŒ¸' } },
-      menu: { emojis: { 'ðŸ•“': 'ðŸ“–' } },
-      ping: { emojis: { 'ðŸ•“': 'âš¡' } },
-      play: { emojis: { 'ðŸ•“': 'ðŸŽ§', 'ðŸ™': 'ðŸŽµ' } },
-      play2: { emojis: { 'ðŸ•“': 'ðŸŽ¬', 'ðŸ™': 'ðŸŽžï¸' } },
-      tema: { emojis: { 'ðŸ•“': 'ðŸŽ¨' } },
-      s: { emojis: { 'ðŸ•“': 'ðŸŽ€', 'âœ¨': 'ðŸ’«' } },
-      canvas: { emojis: { 'ðŸ•“': 'ðŸ–Œï¸' } },
-      pull: { emojis: { 'ðŸ•“': 'ðŸ“¦' } },
+      adapter: { emojis: { '✅': '🌸' } },
+      menu: { emojis: { '🕓': '📖' } },
+      ping: { emojis: { '🕓': '⚡' } },
+      play: { emojis: { '🕓': '🎧', '🍙': '🎵' } },
+      play2: { emojis: { '🕓': '🎬', '🍙': '🎞️' } },
+      tema: { emojis: { '🕓': '🎨' } },
+      s: { emojis: { '🕓': '🎀', '✨': '💫' } },
+      canvas: { emojis: { '🕓': '🖌️' } },
+      pull: { emojis: { '🕓': '📦' } },
     },
   },
 };

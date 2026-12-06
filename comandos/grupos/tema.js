@@ -32,10 +32,10 @@ export default {
     const chat = m.chat || m.key?.remoteJid || '';
 
     if (!chat.endsWith('@g.us')) {
-      return m.reply(`> ${personality.emoji('ðŸŒ³')} Este comando solo funciona en grupos.`);
+      return m.reply(`> ${personality.emoji('🌳')} Este comando solo funciona en grupos.`);
     }
 
-    if (!client) return m.reply('> Error: No se recibiÃ³ la conexiÃ³n de WhatsApp.');
+    if (!client) return m.reply('> Error: No se recibió la conexión de WhatsApp.');
 
     const theme = new GroupTheme(client);
     const q = String(text ?? (args || []).join(' ')).trim();
@@ -53,10 +53,10 @@ export default {
 
       const checkPermissions = async metadata => {
         if (isOwner !== true && !(await theme.isAdmin(metadata, senderIds))) {
-          return `> ${personality.emoji('ðŸŒ³')} Solo los administradores del grupo o el propietario del bot pueden cambiar el tema.`;
+          return `> ${personality.emoji('🌳')} Solo los administradores del grupo o el propietario del bot pueden cambiar el tema.`;
         }
         if (metadata.restrict && !(await theme.isAdmin(metadata, botIds))) {
-          return `> ${personality.emoji('ðŸŒ³')} El bot debe ser administrador para modificar la configuraciÃ³n de este grupo.`;
+          return `> ${personality.emoji('🌳')} El bot debe ser administrador para modificar la configuración de este grupo.`;
         }
         return null;
       };
@@ -65,14 +65,14 @@ export default {
       if (denied) return m.reply(denied);
 
       if (!q && !target) {
-        return m.reply(`${personality.emoji('ðŸ™')} *Tema del grupo*\n\n\`Color HEX:\` ${prefix}tema #ff69b4\n\`Color rÃ¡pido:\` ${prefix}tema rosa\n\`Colores:\` rosa, azul, morado, negro, verde, rojo, amarillo, naranja y blanco.\n\`Imagen:\` Responde a una foto o documento de imagen con ${prefix}tema.\n\`Enlace:\` ${prefix}tema https://ejemplo.com/fondo.jpg\n\`Restablecer:\` ${prefix}tema reset`);
+        return m.reply(`${personality.emoji('🍙')} *Tema del grupo*\n\n\`Color HEX:\` ${prefix}tema #ff69b4\n\`Color rápido:\` ${prefix}tema rosa\n\`Colores:\` rosa, azul, morado, negro, verde, rojo, amarillo, naranja y blanco.\n\`Imagen:\` Responde a una foto o documento de imagen con ${prefix}tema.\n\`Enlace:\` ${prefix}tema https://ejemplo.com/fondo.jpg\n\`Restablecer:\` ${prefix}tema reset`);
       }
 
       if (!reset && !hex && !target && !url) {
-        return m.reply(`> ${personality.emoji('ðŸŒ³')} Formato no vÃ¡lido. Usa ${prefix}tema para ver las opciones.`);
+        return m.reply(`> ${personality.emoji('🌳')} Formato no válido. Usa ${prefix}tema para ver las opciones.`);
       }
 
-      await theme.react(m, 'ðŸ•“');
+      await theme.react(m, '🕓');
       const payload = { settingTimestampMs: Date.now() };
       let label;
 
@@ -95,17 +95,17 @@ export default {
         meta = await theme.getMetadata(chat);
         const deniedAfterUpload = await checkPermissions(meta);
         if (deniedAfterUpload) {
-          await theme.react(m, 'âŒ');
+          await theme.react(m, '❌');
           return m.reply(deniedAfterUpload);
         }
       }
 
       payload.settingTimestampMs = Date.now();
       await theme.send(chat, meta, me, payload);
-      await theme.react(m, 'âœ…');
-      return m.reply(`${personality.emoji('ðŸ™')} *Tema del grupo enviado*\n\`Tema:\` ${label}`);
+      await theme.react(m, '✅');
+      return m.reply(`${personality.emoji('🍙')} *Tema del grupo enviado*\n\`Tema:\` ${label}`);
     } catch (err) {
-      await theme.react(m, 'âŒ');
+      await theme.react(m, '❌');
       return m.reply(`> Error: ${err.message || 'No se pudo cambiar el tema.'}`);
     }
   }
@@ -144,7 +144,7 @@ class GroupTheme {
     } else if (typeof sock.groupMetadata === 'function') {
       meta = await sock.groupMetadata(chat);
     } else {
-      throw new Error('La conexiÃ³n no permite consultar los metadatos del grupo.');
+      throw new Error('La conexión no permite consultar los metadatos del grupo.');
     }
     if (!Array.isArray(meta?.participants) || !meta.participants.length || (meta.id && meta.id !== chat)) {
       throw new Error('No se pudieron verificar los participantes del grupo.');
@@ -236,20 +236,20 @@ class GroupTheme {
   }
 
   #validateImage(buffer) {
-    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('La imagen estÃ¡ vacÃ­a.');
-    if (buffer.length > this.#maxBytes) throw new Error('La imagen supera el lÃ­mite de 10 MB.');
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('La imagen está vacía.');
+    if (buffer.length > this.#maxBytes) throw new Error('La imagen supera el límite de 10 MB.');
     return buffer;
   }
 
   async downloadMedia({ holder, media, dlType }) {
-    if (Number(media.fileLength || 0) > this.#maxBytes) throw new Error('La imagen supera el lÃ­mite de 10 MB.');
+    if (Number(media.fileLength || 0) > this.#maxBytes) throw new Error('La imagen supera el límite de 10 MB.');
     if (typeof bugleys.downloadContentFromMessage === 'function' && media.mediaKey && (media.directPath || media.url)) {
       const stream = await bugleys.downloadContentFromMessage(media, dlType);
       const chunks = [];
       let size = 0;
       for await (const part of stream) {
         size += part.length;
-        if (size > this.#maxBytes) throw new Error('La imagen supera el lÃ­mite de 10 MB.');
+        if (size > this.#maxBytes) throw new Error('La imagen supera el límite de 10 MB.');
         chunks.push(part);
       }
       return this.#validateImage(Buffer.concat(chunks));
@@ -263,7 +263,7 @@ class GroupTheme {
     if (redirects > 3) throw new Error('Demasiadas redirecciones.');
     const url = new URL(input);
     if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
-      throw new Error('Usa una URL HTTPS pÃºblica sin credenciales.');
+      throw new Error('Usa una URL HTTPS pública sin credenciales.');
     }
 
     const addresses = await lookup(url.hostname, { family: 4, all: true });
@@ -301,7 +301,7 @@ class GroupTheme {
         }
         if (Number(res.headers['content-length']) > this.#maxBytes) {
           res.destroy();
-          reject(new Error('La imagen supera el lÃ­mite de 10 MB.'));
+          reject(new Error('La imagen supera el límite de 10 MB.'));
           return;
         }
         const chunks = [];
@@ -309,7 +309,7 @@ class GroupTheme {
         res.on('data', chunk => {
           size += chunk.length;
           if (size > this.#maxBytes) {
-            reject(new Error('La imagen supera el lÃ­mite de 10 MB.'));
+            reject(new Error('La imagen supera el límite de 10 MB.'));
             res.destroy();
           } else chunks.push(chunk);
         });
@@ -381,7 +381,7 @@ class GroupTheme {
     const directPath = await this.#uploadDirect(encFile, keys.fileEncSha256);
     if (directPath) return { directPath, ...keys };
 
-    if (typeof this.#sock.waUploadToServer !== 'function') throw new Error('La conexiÃ³n no admite la carga del fondo.');
+    if (typeof this.#sock.waUploadToServer !== 'function') throw new Error('La conexión no admite la carga del fondo.');
     const dir = await mkdtemp(join(tmpdir(), 'wallpaper-'));
     const file = join(dir, 'wallpaper.enc');
     try {
@@ -390,7 +390,7 @@ class GroupTheme {
         fileEncSha256B64: keys.fileEncSha256.toString('base64'),
         mediaType: 'image'
       });
-      if (!uploaded?.directPath) throw new Error('El servidor no devolviÃ³ la ruta del fondo.');
+      if (!uploaded?.directPath) throw new Error('El servidor no devolvió la ruta del fondo.');
       return { directPath: uploaded.directPath, ...keys };
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -417,7 +417,7 @@ class GroupTheme {
   async send(chat, meta, me, payload) {
     const sock = this.#sock;
     if (!proto?.Message?.encode || typeof sock.signalRepository?.encryptGroupMessage !== 'function' || typeof sock.sendNode !== 'function' || typeof bugleys.writeRandomPadMax16 !== 'function' || typeof bugleys.generateMessageIDV2 !== 'function') {
-      throw new Error('La versiÃ³n instalada de bugleys no expone las funciones necesarias para temas grupales.');
+      throw new Error('La versión instalada de bugleys no expone las funciones necesarias para temas grupales.');
     }
     const themeBytes = this.#encode(payload);
     const message = writer().uint32(98).fork().uint32(16).int32(34).uint32(242).bytes(themeBytes).ldelim().finish();

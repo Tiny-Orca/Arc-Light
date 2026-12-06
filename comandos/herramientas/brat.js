@@ -77,14 +77,14 @@ async function renderBrat(text) {
 export default {
   name: 'brat',
   aliases: ['bratsticker'],
-  description: 'Crea un sticker o imagen estilo Brat con tu texto (baja resoluciÃ³n y desenfoque)',
+  description: 'Crea un sticker o imagen estilo Brat con tu texto (baja resolución y desenfoque)',
   async execute(m, { personality, args, prefix }) {
     const asImage = args.some(t => t.toLowerCase() === '-img');
     const text = (args.filter(t => t.toLowerCase() !== '-img').join(' ') || m.quoted?.text || '').trim().slice(0, 200);
     if (!text) {
-      return m.reply(`> ${personality.emoji('ðŸŒ³')} Escribe un texto o responde a un mensaje. Ej: *${prefix}brat hola mundo*. Usa *-img* para recibir imagen.`);
+      return m.reply(`> ${personality.emoji('🌳')} Escribe un texto o responde a un mensaje. Ej: *${prefix}brat hola mundo*. Usa *-img* para recibir imagen.`);
     }
-    await m.react('ðŸ•“');
+    await m.react('🕓');
     try {
       const jpg = await renderBrat(text);
       if (asImage) {
@@ -93,10 +93,10 @@ export default {
         const webp = await sharp(jpg).resize(512, 512, { kernel: 'cubic' }).webp({ quality: 80 }).toBuffer();
         await m.reply({ sticker: webp });
       }
-      await m.react('âœ…');
+      await m.react('✅');
     } catch (err) {
-      await m.react('âŒ');
-      await m.reply(`> ${personality.emoji('ðŸŒ³')} Error: ${err.message}`);
+      await m.react('❌');
+      await m.reply(`> ${personality.emoji('🌳')} Error: ${err.message}`);
     }
   },
 };
