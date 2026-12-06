@@ -1,0 +1,116 @@
+import { randomBytes } from 'node:crypto';
+import { prepareWAMessageMedia } from 'bugleys';
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function sendStickerReact(sock, chat, parentMessageKey, base64) {
+  const buffer = Buffer.from(base64, 'base64');
+  const media = await prepareWAMessageMedia({ sticker: buffer }, { upload: sock.waUploadToServer });
+  const stickerMessage = media?.stickerMessage;
+  if (!stickerMessage) throw new Error('No se pudo preparar el sticker.');
+  stickerMessage.premium = 1;
+  stickerMessage.isAiSticker = false;
+  for (let i = 0; i < 3; i++) {
+    await sock.relayMessage(chat, {
+      messageContextInfo: { messageAssociation: { associationType: 11, parentMessageKey } },
+      stickerMessage,
+    }, { messageId: `3EB0${randomBytes(8).toString('hex').toUpperCase()}` });
+    await sleep(350);
+  }
+}
+
+export default {
+  name: 'sreact',
+  aliases: ['sreaccion', 'stickreact'],
+  description: 'Guarda stickers y reacciona con ellos a mensajes.',
+  async before(m, { bot, db }) {
+    if (m.type !== 'reactionMessage' || !m.msg?.text || !m.msg?.key) return;
+    const user = db.getUser(m.sender);
+    if (!user.autoReact) return;
+    const sticker = user.stickers?.[m.msg.text];
+    if (!sticker) return;
+    const k = m.msg.key;
+    await sendStickerReact(bot.sock, m.chat, {
+      remoteJid: k.remoteJid || m.chat,
+      id: k.id,
+      participant: k.participant || m.chat,
+      fromMe: Boolean(k.fromMe),
+    }, sticker).catch(() => {});
+  },
+  async execute(m, { personality, bot, db, args, prefix }) {
+    const user = db.getUser(m.sender);
+    const stickers = { ...(user.stickers || {}) };
+    const sub = args[0]?.toLowerCase();
+    const name = args[1]?.trim();
+
+    if (sub === 'on' || sub === 'off') {
+      const autoReact = sub === 'on';
+      db.updateUser(m.sender, { autoReact });
+      await m.react('✅');
+      return m.reply(`> ${personality.emoji('🌳')} Auto-reacción *${autoReact ? 'activada' : 'desactivada'}*.`);
+    }
+
+    if (sub === 'save' || sub === 'add') {
+      if (m.quoted?.type !== 'stickerMessage') {
+        return m.reply(`> ${personality.emoji('🌳')} Cita un sticker para guardarlo.\nEjemplo: *${prefix}sreact save* feliz`);
+      }
+      if (!name) return m.reply(`> ${personality.emoji('🌳')} Escribe un nombre o emoji.\nEjemplo: *${prefix}sreact save* 😎`);
+      if (stickers[name]) return m.reply(`> ${personality.emoji('🌳')} Ya existe un sticker guardado como *${name}*.`);
+      await m.react('🕓');
+      try {
+        const buffer = await m.quoted.download();
+        if (!buffer?.length) throw new Error('No se pudo descargar el sticker.');
+        stickers[name] = buffer.toString('base64');
+        db.updateUser(m.sender, { stickers });
+        await m.react('✅');
+        return m.reply(`> ${personality.emoji('🌳')} Sticker guardado como *${name}*.`);
+      } catch (err) {
+        await m.react('❌');
+        return m.reply(`> Error: ${err.message}`);
+      }
+    }
+
+    if (sub === 'list' || sub === 'lista') {
+      const keys = Object.keys(stickers);
+      if (!keys.length) return m.reply(`> ${personality.emoji('🌳')} No tienes stickers guardados.`);
+      const state = user.autoReact ? 'Activado' : 'Desactivado';
+      const list = keys.map(k => `• ${k}`).join('\n');
+      return m.reply(`${personality.emoji('🍙')} *Tus stickers:*\n\n${list}\n\n> *Auto-reacción:* ${state}`);
+    }
+
+    if (sub === 'del' || sub === 'delete' || sub === 'remove') {
+      if (!name) return m.reply(`> ${personality.emoji('🌳')} Escribe el nombre o emoji a borrar.`);
+      if (!stickers[name]) return m.reply(`> ${personality.emoji('🌳')} No existe el sticker *${name}*.`);
+      delete stickers[name];
+      db.updateUser(m.sender, { stickers });
+      await m.react('✅');
+      return m.reply(`> ${personality.emoji('🌳')} Sticker *${name}* eliminado.`);
+    }
+
+    const key = args[0]?.trim();
+    if (!key) {
+      return m.reply(
+        `> ${personality.emoji('🌳')} *Uso de ${prefix}sreact*\n` +
+        `• *${prefix}sreact save <nombre>* (citando sticker)\n` +
+        `• *${prefix}sreact <nombre>* (citando mensaje)\n` +
+        `• *${prefix}sreact list* · *del <nombre>* · *on/off*`
+      );
+    }
+    if (!stickers[key]) return m.reply(`> ${personality.emoji('🌳')} No tienes guardado el sticker *${key}*.`);
+    if (!m.quoted) return m.reply(`> ${personality.emoji('🌳')} Cita el mensaje al que quieres reaccionar.`);
+
+    await m.react('🕓');
+    try {
+      await sendStickerReact(bot.sock, m.chat, {
+        remoteJid: m.chat,
+        id: m.quoted.id,
+        participant: m.quoted.sender || m.chat,
+        fromMe: false,
+      }, stickers[key]);
+      await m.react('✅');
+    } catch (err) {
+      await m.react('❌');
+      await m.reply(`> Error: ${err.message}`);
+    }
+  },
+};
