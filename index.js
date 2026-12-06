@@ -12,6 +12,7 @@ import config from './config.js';
 import db from './libreria/db.js';
 import handler from './handler.js';
 import serializer from './libreria/utils2.js';
+import subbots from './libreria/subbots.js';
 
 const SESSION_DIR = './Sessions/Owner';
 const MSG_LIMIT = 200;
@@ -28,6 +29,7 @@ export class WhatsAppBot {
   #retryCount = 0;
   #reconnectTimer = null;
   #isClosing = false;
+  #subbotsRestored = false;
   #msgStore = new Map();
   #stats = { startedAt: null, messagesIn: 0, messagesOut: 0, reconnects: 0 };
 
@@ -35,6 +37,8 @@ export class WhatsAppBot {
     this.#config = opts.config || config;
     this.#db = opts.db || db;
     this.#handler = opts.handler || null;
+    subbots.attach({ mainBot: this, handler: this.#handler });
+    globalThis.subbots = subbots;
   }
 
   async init() {
@@ -136,6 +140,10 @@ export class WhatsAppBot {
         if (connection === 'open') {
           this.#retryCount = 0;
           console.log(`[${this.#config.botName}] Conectado ✔️`);
+          if (!this.#subbotsRestored) {
+            this.#subbotsRestored = true;
+            void subbots.restoreAll();
+          }
         }
         if (connection === 'close') await this.#handleDisconnect(lastDisconnect);
       } catch (err) {
@@ -248,12 +256,14 @@ export class WhatsAppBot {
     if (this.#isClosing) return;
     this.#isClosing = true;
     clearTimeout(this.#reconnectTimer);
+    await subbots.closeAll();
     this.#destroySocket();
     this.#db.close?.();
   }
 
   get sock() { return this.#sock; }
   get db() { return this.#db; }
+  get subbots() { return subbots; }
   get stats() {
     return {
       ...this.#stats,

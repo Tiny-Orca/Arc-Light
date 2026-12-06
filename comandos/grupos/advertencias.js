@@ -16,26 +16,26 @@ export default {
       db.updateGroup(m.chat, { advertencias });
       await m.react('✅');
       return m.reply(
-        `${e1} *Advertencias ${advertencias ? 'activadas' : 'desactivadas'}*; ` +
+        `${e1} *Advertencias* \`${advertencias ? 'activadas' : 'desactivadas'}\` ${e3}\n` +
         (advertencias
-          ? 'al superar las *3* advertencias el usuario será expulsado'
-          : 'los infractores serán expulsados inmediatamente') +
-        ` ${e3}`
+          ? `> ${e2} _Al superar las *3* advertencias el usuario será expulsado._`
+          : `> ${e2} _Los infractores serán expulsados inmediatamente._`)
       );
     }
 
     if (opt === 'reset') {
       const target = m.mentionedJid[0] || m.quoted?.sender;
       if (!target) {
-        return m.reply(`> ${e2} Menciona o cita al usuario para reiniciar sus advertencias.`);
+        return m.reply(`> ${e2} _Menciona o cita al usuario para reiniciar sus advertencias._`);
       }
       const group = db.getGroup(m.chat);
       const warnings = { ...(group.warnings || {}) };
       delete warnings[target];
       db.updateGroup(m.chat, { warnings });
       await m.react('✅');
+      const tag = target.split(':')[0].split('@')[0];
       return m.reply({
-        text: `${e2} Advertencias reiniciadas para @${target.split('@')[0]} ${e3}`,
+        text: `${e2} Advertencias reiniciadas para @${tag} ${e3}`,
         mentions: [target],
       });
     }
@@ -44,10 +44,10 @@ export default {
     return m.reply([
       divider,
       `${e1} *Sistema de Advertencias* ${e3}`,
-      `> ${e2} *Estado:* ${group.advertencias ? 'Activadas (máx. 3)' : 'Desactivadas'}`,
-      `• *${prefix}advertencias on* — Activar advertencias`,
-      `• *${prefix}advertencias off* — Expulsión directa`,
-      `• *${prefix}advertencias reset @user* — Limpiar advertencias`,
+      `> ${e2} *Estado:* \`${group.advertencias ? 'Activadas (máx. 3)' : 'Desactivadas'}\``,
+      `• *${prefix}advertencias on* — _Activar advertencias_`,
+      `• *${prefix}advertencias off* — _Expulsión directa_`,
+      `• *${prefix}advertencias reset @user* — _Limpiar advertencias_`,
       divider,
     ].filter(Boolean).join('\n'));
   },

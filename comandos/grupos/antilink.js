@@ -20,7 +20,8 @@ export default {
       await m.react('✅');
       const label = mode === 'all' ? 'todo tipo de enlaces' : 'enlaces de WhatsApp';
       return m.reply(
-        `${e1} *Anti-Link* (${label}, *--${mode}*) ${opt === 'on' ? 'activado' : 'desactivado'} en este grupo ${e3}`
+        `${e1} *Anti-Link* \`--${mode}\` *${opt === 'on' ? 'activado' : 'desactivado'}* ${e3}\n` +
+        `> ${e2} _Bloqueo de ${label}._`
       );
     }
 
@@ -33,9 +34,9 @@ export default {
     return m.reply([
       divider,
       `${e1} *Configuración de Anti-Link* ${e3}`,
-      `> ${e2} *Estado:* ${current}`,
-      `• *${prefix}antilink --base on/off* — Solo grupos/canales de WhatsApp`,
-      `• *${prefix}antilink --all on/off* — Bloquea cualquier enlace`,
+      `> ${e2} *Estado:* \`${current}\``,
+      `• *${prefix}antilink --base on/off* — _Solo grupos/canales de WhatsApp_`,
+      `• *${prefix}antilink --all on/off* — _Bloquea cualquier enlace_`,
       divider,
     ].filter(Boolean).join('\n'));
   },

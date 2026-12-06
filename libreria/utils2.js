@@ -5,10 +5,11 @@ import utils from './utils.js';
 export class MessageSerializer {
   #groupCache = new Map();
   #lidCache = new Map();
-  #botUserCache = { key: '', value: null };
+  #botUserCache = new Map();
   #cacheTtlMs;
   #maxGroups = 200;
   #maxLids = 1000;
+  #maxBots = 100;
   #mediaMap = {
     imageMessage: 'image',
     videoMessage: 'video',
@@ -164,11 +165,16 @@ export class MessageSerializer {
 
   async #getBotUser(sock, participants) {
     const key = `${sock?.user?.id || ''}|${sock?.user?.lid || ''}`;
-    if (key !== '|' && this.#botUserCache.key === key && this.#botUserCache.value) {
-      return this.#botUserCache.value;
+    if (key !== '|' && this.#botUserCache.has(key)) {
+      return this.#botUserCache.get(key);
     }
     const value = await this.#resolveUser(sock, sock?.user?.id, sock?.user?.lid, participants);
-    if (key !== '|') this.#botUserCache = { key, value };
+    if (key !== '|') {
+      this.#botUserCache.set(key, value);
+      if (this.#botUserCache.size > this.#maxBots) {
+        this.#botUserCache.delete(this.#botUserCache.keys().next().value);
+      }
+    }
     return value;
   }
 

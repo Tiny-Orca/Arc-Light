@@ -1,12 +1,26 @@
 import { resolvePersonality } from './personalidades.js';
+import utils from './utils.js';
 
-const resolveParticipantId = m => {
-  const targetNum = m.senderNumber;
+const resolveTarget = m => {
+  const candidates = [
+    m.sender,
+    m.senderJid,
+    m.senderLid,
+    m.raw?.key?.participant,
+    m.raw?.key?.participantAlt,
+  ].filter(Boolean).map(x => utils.normalizeJid(x));
   const participants = m.groupMetadata?.participants || [];
   const part = participants.find(p =>
-    [p.id, p.phoneNumber, p.lid].filter(Boolean).some(id => id.split(':')[0].split('@')[0] === targetNum)
+    [p.id, p.phoneNumber, p.lid].filter(Boolean).some(id => candidates.includes(utils.normalizeJid(id)))
   );
-  return part?.id || m.sender;
+  const kickId = part?.id || m.sender;
+  const pn =
+    (part?.phoneNumber && utils.isPn(utils.normalizeJid(part.phoneNumber)) ? utils.normalizeJid(part.phoneNumber) : null) ||
+    candidates.find(x => utils.isPn(x)) ||
+    null;
+  const mentionId = pn || kickId;
+  const tag = `@${mentionId.split(':')[0].split('@')[0]}`;
+  return { kickId, mentionId, tag };
 };
 
 export async function applyPunishment(m, { bot, db, group, reason }) {
@@ -14,8 +28,7 @@ export async function applyPunishment(m, { bot, db, group, reason }) {
   const e1 = personality.emoji('🍙');
   const e2 = personality.emoji('🌳');
   const e3 = personality.emoji('✨');
-  const targetId = resolveParticipantId(m);
-  const tag = `@${m.senderNumber || targetId.split('@')[0]}`;
+  const { kickId, mentionId, tag } = resolveTarget(m);
 
   if (group.advertencias) {
     const warnings = { ...(group.warnings || {}) };
@@ -25,25 +38,29 @@ export async function applyPunishment(m, { bot, db, group, reason }) {
       delete warnings[m.sender];
       db.updateGroup(m.chat, { warnings });
       await bot.send(m.chat, {
-        text: `${e1} ${tag} superaste las *3* advertencias por *${reason}* y fuiste expulsado del grupo ${e3}`,
-        mentions: [targetId],
+        text:
+          `${e1} ${tag} superaste las *3* advertencias por \`${reason}\`\n` +
+          `> _Fuiste expulsado del grupo_ ${e3}`,
+        mentions: [mentionId],
       });
-      await bot.sock.groupParticipantsUpdate(m.chat, [targetId], 'remove').catch(() => {});
+      await bot.sock.groupParticipantsUpdate(m.chat, [kickId], 'remove').catch(() => {});
       return;
     }
 
     warnings[m.sender] = count;
     db.updateGroup(m.chat, { warnings });
     await bot.send(m.chat, {
-      text: `${e2} ${tag} esta es tu advertencia *#${count}* por *${reason}*; al superar las *3*, serás expulsado ${e3}`,
-      mentions: [targetId],
+      text:
+        `${e2} ${tag} esta es tu advertencia *#${count}* por \`${reason}\`\n` +
+        `> _Al superar las *3* advertencias serás expulsado del grupo_ ${e3}`,
+      mentions: [mentionId],
     });
     return;
   }
 
   await bot.send(m.chat, {
-    text: `${e1} ${tag} fuiste expulsado por *${reason}* ${e3}`,
-    mentions: [targetId],
+    text: `${e1} ${tag} fuiste expulsado por \`${reason}\` ${e3}`,
+    mentions: [mentionId],
   });
-  await bot.sock.groupParticipantsUpdate(m.chat, [targetId], 'remove').catch(() => {});
+  await bot.sock.groupParticipantsUpdate(m.chat, [kickId], 'remove').catch(() => {});
 }

@@ -12,6 +12,8 @@ export class CommandHandler {
   #aliases = new Map();
   #hooks = [];
   #cooldowns = new Map();
+  #seenMsgs = new Map();
+  #seenEvents = new Map();
   #commandsDir;
 
   constructor(opts = {}) {
@@ -104,9 +106,42 @@ export class CommandHandler {
     return this.#commands.has(cmdName);
   }
 
+  #claimKey(map, key, ttlMs, maxSize) {
+    const now = Date.now();
+    const exp = map.get(key);
+    if (exp && now < exp) return false;
+    map.set(key, now + ttlMs);
+    if (map.size > maxSize) {
+      for (const [k, t] of map) {
+        if (now >= t || map.size > maxSize) map.delete(k);
+        if (map.size <= maxSize) break;
+      }
+    }
+    return true;
+  }
+
   async handleMessage(bot, rawMsg) {
+    const chatId = rawMsg.key?.remoteJid;
+    const msgId = rawMsg.key?.id;
+    const isGroupChat = Boolean(chatId?.endsWith('@g.us'));
+    const quickText = this.#quickCommandText(rawMsg.message);
+
+    if (isGroupChat && bot.isSubbot) {
+      const grp = db.getGroup(chatId);
+      if (grp?.subbotDisabled) {
+        const prefix = this.#matchPrefix(quickText);
+        const parts = prefix ? quickText.slice(prefix.length).trim().toLowerCase().split(/\s+/) : [];
+        const isReactivate = ['subbot', 'serbot', 'jadibot'].includes(parts[0]) && parts[1] === 'on';
+        if (!isReactivate) return;
+      }
+    }
+
+    if (isGroupChat && msgId && !this.#claimKey(this.#seenMsgs, `${chatId}:${msgId}`, 15_000, 500)) {
+      return;
+    }
+
     let alreadyRead = false;
-    if (this.#isCommandText(this.#quickCommandText(rawMsg.message))) {
+    if (this.#isCommandText(quickText)) {
       alreadyRead = true;
       bot.sock?.readMessages([rawMsg.key]).catch(() => {});
     }
@@ -151,12 +186,16 @@ export class CommandHandler {
       utils,
       handler: this,
       personality,
+      subbots: bot.subbots || globalThis.subbots,
     });
   }
 
   async handleParticipants(bot, update) {
     serializer.invalidateGroup(update.id);
     const group = db.getGroup(update.id);
+    if (bot.isSubbot && group?.subbotDisabled) return;
+    const evKey = `${update.id}:${update.action}:${(update.participants || []).join(',')}`;
+    if (!this.#claimKey(this.#seenEvents, evKey, 10_000, 200)) return;
     const personality = resolvePersonality(group?.personality, 'welcome');
     for (const hook of this.#hooks) {
       if (typeof hook.onParticipants !== 'function') continue;
