@@ -264,6 +264,9 @@ export class WhatsAppBot {
   get sock() { return this.#sock; }
   get db() { return this.#db; }
   get subbots() { return subbots; }
+  get isSubbot() { return false; }
+  get number() { return onlyDigits(this.#sock?.user?.id?.split(':')[0]); }
+  get jid() { return this.number ? `${this.number}@s.whatsapp.net` : ''; }
   get stats() {
     return {
       ...this.#stats,

@@ -60,6 +60,11 @@ class SubbotClient {
   get subbots() { return this.manager; }
   get number() { return onlyDigits(this.#sock?.user?.id?.split(':')[0] || this.id); }
   get jid() { return this.number ? `${this.number}@s.whatsapp.net` : ''; }
+  get selfMode() { return Boolean(db.getSubbot(this.id)?.selfMode); }
+  setSelfMode(enabled) {
+    db.updateSubbot(this.id, { selfMode: Boolean(enabled) });
+    return this.selfMode;
+  }
   get stats() {
     return {
       ...this.#stats,
@@ -247,7 +252,8 @@ class SubbotClient {
         const jid = msg.key?.remoteJid;
         if (!msg.message || !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
         this.#remember(msg.key, msg.message);
-        if (!msg.key.fromMe || this.#sentIds.has(msg.key.id)) continue;
+        if (this.#sentIds.has(msg.key.id)) continue;
+        if (this.selfMode && !msg.key.fromMe) continue;
         this.#stats.messagesIn++;
         void this.manager.handleMessage(this, msg);
       }
@@ -325,8 +331,85 @@ export class SubbotManager {
       number: c.number,
       jid: c.jid,
       connected: c.connected,
+      selfMode: c.selfMode,
       uptimeMs: c.stats.uptimeMs,
     }));
+  }
+
+  getMainNumber() {
+    return onlyDigits(this.#mainBot?.sock?.user?.id?.split(':')[0]);
+  }
+
+  isBotConnected(num) {
+    const clean = onlyDigits(num);
+    if (!clean) return false;
+    if (clean === this.getMainNumber() && Boolean(this.#mainBot?.sock?.user?.id)) return true;
+    const sub = this.#clients.get(clean);
+    if (sub?.connected) return true;
+    for (const c of this.#clients.values()) {
+      if (c.connected && c.number === clean) return true;
+    }
+    return false;
+  }
+
+  getGroupNumbers(m) {
+    const set = new Set();
+    if (!m?.isGroup) return set;
+    for (const p of m.groupMetadata?.participants || []) {
+      for (const raw of [p.id, p.phoneNumber, p.lid]) {
+        const n = onlyDigits(String(raw || '').split(':')[0].split('@')[0]);
+        if (n) set.add(n);
+      }
+    }
+    return set;
+  }
+
+  resolveTargetNumber(m, raw = '') {
+    const str = String(raw || '').trim();
+    if (!str) return '';
+    const digits = onlyDigits(str.split(':')[0].split('@')[0]);
+    if (!digits) return '';
+    if (m?.isGroup && m.groupMetadata?.participants?.length) {
+      const part = m.groupMetadata.participants.find(p =>
+        [p.id, p.phoneNumber, p.lid].some(v => onlyDigits(String(v || '').split(':')[0].split('@')[0]) === digits)
+      );
+      if (part) {
+        for (const cand of [part.phoneNumber, part.id]) {
+          if (cand && String(cand).endsWith('@s.whatsapp.net')) {
+            const pn = onlyDigits(String(cand).split(':')[0].split('@')[0]);
+            if (pn) return pn;
+          }
+        }
+      }
+    }
+    return digits;
+  }
+
+  getActiveBots(m = null, showAll = false) {
+    const groupNums = m?.isGroup && !showAll ? this.getGroupNumbers(m) : null;
+    const result = [];
+    const mainNum = this.getMainNumber();
+    if (mainNum && Boolean(this.#mainBot?.sock?.user?.id) && (!groupNums || groupNums.has(mainNum))) {
+      result.push({
+        number: mainNum,
+        jid: `${mainNum}@s.whatsapp.net`,
+        isMain: true,
+        selfMode: false,
+        uptimeMs: this.#mainBot?.stats?.uptimeMs || 0,
+      });
+    }
+    for (const s of this.list()) {
+      if (!s.connected) continue;
+      if (groupNums && !groupNums.has(s.number)) continue;
+      result.push({
+        number: s.number,
+        jid: s.jid,
+        isMain: false,
+        selfMode: s.selfMode,
+        uptimeMs: s.uptimeMs,
+      });
+    }
+    return result;
   }
 
   async handleMessage(subbot, msg) {

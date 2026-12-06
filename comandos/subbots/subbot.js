@@ -1,3 +1,7 @@
+const COOLDOWN_MS = 60_000;
+const cooldowns = new Map();
+const onlyDigits = v => String(v ?? '').replace(/\D/g, '');
+
 export default {
   name: 'subbot',
   aliases: ['serbot', 'jadibot', 'code'],
@@ -6,13 +10,26 @@ export default {
     const e1 = personality.emoji('🍙');
     const e2 = personality.emoji('🌳');
     const e3 = personality.emoji('🍁');
+
     if (!subbots) return m.reply(`> ${e2} El gestor de Sub-Bots no está disponible.`);
 
     const action = (args[0] || '').toLowerCase();
 
     if (action === 'stop' || action === 'del' || action === 'delete') {
-      const num = m.isOwner && args[1] ? onlyDigits(args[1]) : resolvePhone(m, args[1]);
-      if (!num) return m.reply(`> ${e2} No se pudo detectar tu número real. Indícalo así:\n> *${prefix}subbot stop 504xxxxxxx*`);
+      let num = '';
+      if (m.isOwner) {
+        const raw = m.mentionedJid[0] || m.quoted?.sender || args[1] || (bot.isSubbot ? bot.number : m.senderNumber);
+        num = subbots.resolveTargetNumber(m, raw);
+      } else if (bot.isSubbot && m.isSubbotOwner) {
+        num = bot.number;
+      } else if (m.senderJid?.endsWith('@s.whatsapp.net')) {
+        num = m.senderNumber;
+      }
+
+      if (!num) {
+        return m.reply(`> ${e2} No se pudo verificar tu número. Ejecuta *${prefix}subbot stop* desde tu propio Sub-Bot.`);
+      }
+
       const stopped = await subbots.stop(num, { deleteSession: true });
       if (!stopped) return m.reply(`> ${e2} No se encontró ninguna sesión para \`+${num}\`.`);
       await m.react('✅');
@@ -20,10 +37,16 @@ export default {
     }
 
     const phoneArg = action === 'create' || action === 'crear' ? args[1] : args[0];
-    const num = resolvePhone(m, phoneArg);
+    const argNum = onlyDigits(phoneArg);
+    const senderNum = m.senderJid?.endsWith('@s.whatsapp.net') ? onlyDigits(m.senderNumber) : '';
+    const num = m.isOwner
+      ? (argNum.length >= 8 && argNum.length <= 15 ? argNum : senderNum)
+      : (senderNum || (argNum.length >= 8 && argNum.length <= 15 ? argNum : ''));
+
     if (!num) {
-      return m.reply(`> ${e2} No se pudo detectar tu número real. Indícalo con código de país así:
-> *${prefix}code 504xxxxxxx*`);
+      const text = `> ${e2} No se pudo detectar tu número real. Indícalo con código de país así:
+> *${prefix}code 504xxxxxxx*`;
+      return m.reply(text);
     }
 
     if (subbots.has(num)) {
@@ -32,7 +55,9 @@ export default {
 
     if (!m.isOwner) {
       const wait = (cooldowns.get(m.sender) || 0) + COOLDOWN_MS - Date.now();
-      if (wait > 0) return m.reply(`> ${e2} Por favor, espera *${Math.ceil(wait / 1000)}s* antes de solicitar otro código.`);
+      if (wait > 0) {
+        return m.reply(`> ${e2} Por favor, espera *${Math.ceil(wait / 1000)}s* antes de solicitar otro código.`);
+      }
     }
 
     if (subbots.count >= subbots.maxSubbots) {
@@ -65,8 +90,9 @@ export default {
         },
         onOpen: async () => {
           await m.react('✅');
-          await m.reply(`${e1} *Sub-Bot vinculado correctamente* \`+${num}\` ${e3}
-> ${e2} _La sesión se encuentra activa y lista para responder comandos._`);
+          const text = `${e1} *Sub-Bot vinculado correctamente* \`+${num}\` ${e3}
+> ${e2} _La sesión se encuentra activa y lista para responder comandos._`;
+          await m.reply(text);
         },
         onError: async err => {
           await m.react('❌');
@@ -78,18 +104,4 @@ export default {
       await m.reply(`> Error: ${err.message}`);
     }
   },
-};
-
-const COOLDOWN_MS = 60_000;
-const cooldowns = new Map();
-const onlyDigits = v => String(v ?? '').replace(/\D/g, '');
-
-const resolvePhone = (m, explicit = '') => {
-  const fromArg = onlyDigits(explicit);
-  if (fromArg.length >= 8 && fromArg.length <= 15) return fromArg;
-  if (m.senderJid?.endsWith('@s.whatsapp.net')) {
-    const n = onlyDigits(m.senderNumber);
-    if (n.length >= 8 && n.length <= 15) return n;
-  }
-  return null;
 };

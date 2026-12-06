@@ -2,54 +2,45 @@ export default {
   name: 'bots',
   aliases: ['sockets', 'listbots'],
   description: 'Muestra los bots (Principal y Sub-Bots) activos.',
-  async execute(m, { args, bot, subbots, personality, utils }) {
+  async execute(m, { args, db, subbots, personality, utils }) {
     const e1 = personality.emoji('🍙');
     const e2 = personality.emoji('🌳');
     const e3 = personality.emoji('🍁');
+
     const showAll = args[0]?.toLowerCase() === 'all';
-    const mainBot = subbots?.mainBot || bot;
-    const mainNum = cleanNum(mainBot?.sock?.user?.id);
-    const groupNums = getGroupNums(m);
-    const activeSubs = (subbots?.list?.() || []).filter(s => s.connected);
+    const group = m.isGroup ? db.getGroup(m.chat) : null;
+    const primaryBot = group?.primaryBot || null;
+
+    const allBots = subbots?.getActiveBots(null, true) || [];
+    const shownBots = subbots?.getActiveBots(m, showAll) || [];
+    const mainCount = allBots.filter(b => b.isMain).length;
+    const subCount = allBots.filter(b => !b.isMain).length;
 
     const mentions = [];
     const lines = [];
 
-    if (mainNum && (showAll || !m.isGroup || groupNums.has(mainNum))) {
-      mentions.push(`${mainNum}@s.whatsapp.net`);
-      lines.push(`> • [Owner *${globalThis.botName}*] › @${mainNum} \`(${utils.formatUptime(mainBot.stats?.uptimeMs || 0)})\``);
+    for (const b of shownBots) {
+      if (b.jid) mentions.push(b.jid);
+      const role = b.isMain ? `Owner *${globalThis.botName}*` : 'Sub-Bot';
+      const tags = [
+        primaryBot === b.number ? 'Primario' : '',
+        b.selfMode ? 'Self' : '',
+      ].filter(Boolean).join(', ');
+      const extra = tags ? ` [${tags}]` : '';
+      lines.push(`> • [${role}]${extra} › @${b.number} \`(${utils.formatUptime(b.uptimeMs)})\``);
     }
 
-    for (const s of activeSubs) {
-      if (!showAll && m.isGroup && !groupNums.has(s.number)) continue;
-      if (s.jid) mentions.push(s.jid);
-      lines.push(`> • [Sub-Bot] › @${s.number} \`(${utils.formatUptime(s.uptimeMs)})\``);
-    }
-
-    const total = (mainNum ? 1 : 0) + activeSubs.length;
-    const title = showAll || !m.isGroup ? `*Lista completa (${lines.length}):*` : `*Bots en este grupo (${lines.length}):*`;
+    const title = showAll || !m.isGroup
+      ? `*Lista completa (${lines.length}):*`
+      : `*Bots en este grupo (${lines.length}):*`;
     const body = lines.length ? lines.join('\n') : '> _Ningún bot listado aquí._';
 
-    const text = `${e1} *Sockets Activos (${total})* ${e3}
-> ${e2} *Principal:* \`${mainNum ? 1 : 0}\` | *Sub-Bots:* \`${activeSubs.length}/${subbots?.maxSubbots ?? 50}\`
+    const text = `${e1} *Sockets Activos (${allBots.length})* ${e3}
+> ${e2} *Principal:* \`${mainCount}\` | *Sub-Bots:* \`${subCount}/${subbots?.maxSubbots ?? 50}\`
 
 ${title}
 ${body}`;
 
     await m.reply({ text, mentions });
   },
-};
-
-const cleanNum = jid => String(jid || '').split(':')[0].split('@')[0].replace(/\D/g, '');
-
-const getGroupNums = m => {
-  const set = new Set();
-  if (!m.isGroup) return set;
-  for (const p of m.groupMetadata?.participants || []) {
-    for (const raw of [p.id, p.phoneNumber, p.lid]) {
-      const n = cleanNum(raw);
-      if (n) set.add(n);
-    }
-  }
-  return set;
 };

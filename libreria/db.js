@@ -12,6 +12,7 @@ export class DatabaseManager {
   #stmts;
   #groupCache = new Map();
   #userCache = new Map();
+  #subbotCache = new Map();
   #dirtyGroups = new Set();
   #dirtyUsers = new Set();
   #flushTimer = null;
@@ -29,6 +30,7 @@ export class DatabaseManager {
       CREATE TABLE IF NOT EXISTS auth_state (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS groups (jid TEXT PRIMARY KEY, settings TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS users (jid TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS subbots (id TEXT PRIMARY KEY, settings TEXT NOT NULL);
     `);
   }
 
@@ -41,6 +43,8 @@ export class DatabaseManager {
       setGroup: this.#db.prepare('INSERT INTO groups (jid, settings) VALUES (?, ?) ON CONFLICT(jid) DO UPDATE SET settings = excluded.settings'),
       getUser: this.#db.prepare('SELECT data FROM users WHERE jid = ?'),
       setUser: this.#db.prepare('INSERT INTO users (jid, data) VALUES (?, ?) ON CONFLICT(jid) DO UPDATE SET data = excluded.data'),
+      getSubbot: this.#db.prepare('SELECT settings FROM subbots WHERE id = ?'),
+      setSubbot: this.#db.prepare('INSERT INTO subbots (id, settings) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET settings = excluded.settings'),
     };
   }
 
@@ -144,7 +148,15 @@ export class DatabaseManager {
   getGroup(jid) {
     if (this.#groupCache.has(jid)) return this.#groupCache.get(jid);
     const row = this.#stmts.getGroup.get(jid);
-    const defaults = { antilink: false, welcome: true, bye: true, banned: false };
+    const defaults = {
+      antilink: false,
+      welcome: true,
+      bye: true,
+      banned: false,
+      botDisabled: false,
+      disabledBots: [],
+      primaryBot: null,
+    };
     const data = row ? { ...defaults, ...JSON.parse(row.settings) } : defaults;
     this.#cacheSet(this.#groupCache, jid, data);
     return data;
@@ -194,6 +206,24 @@ export class DatabaseManager {
     user.commandsUsed = (user.commandsUsed || 0) + 1;
     this.#dirtyUsers.add(jid);
     this.#scheduleFlush();
+  }
+
+  getSubbot(id) {
+    if (!id) return { selfMode: false };
+    if (this.#subbotCache.has(id)) return this.#subbotCache.get(id);
+    const row = this.#stmts.getSubbot.get(id);
+    const defaults = { selfMode: false };
+    const data = row ? { ...defaults, ...JSON.parse(row.settings) } : defaults;
+    this.#cacheSet(this.#subbotCache, id, data);
+    return data;
+  }
+
+  updateSubbot(id, patch) {
+    if (!id) return { selfMode: false };
+    const updated = { ...this.getSubbot(id), ...patch };
+    this.#cacheSet(this.#subbotCache, id, updated);
+    this.#stmts.setSubbot.run(id, JSON.stringify(updated));
+    return updated;
   }
 
   close() {

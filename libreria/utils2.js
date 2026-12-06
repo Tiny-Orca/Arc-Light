@@ -202,7 +202,9 @@ export class MessageSerializer {
             participants,
           ),
     ]);
-    const isOwner = globalThis.owners.includes(senderInfo.number) || Boolean(rawMsg.key.fromMe);
+    const fromMe = Boolean(rawMsg.key.fromMe);
+    const isOwner = globalThis.owners.includes(senderInfo.number) || (!bot.isSubbot && fromMe);
+    const isSubbotOwner = Boolean(bot.isSubbot && (fromMe || (bot.number && senderInfo.number === bot.number)));
     const msgNode = content[type];
     const contextInfo = msgNode?.contextInfo || {};
     let isAdmin = false;
@@ -227,7 +229,9 @@ export class MessageSerializer {
       msg: msgNode,
       body: this.#extractBody(content, type),
       mentionedJid: contextInfo.mentionedJid || [],
+      fromMe,
       isOwner,
+      isSubbotOwner,
       isAdmin,
       isBotAdmin,
       groupMetadata,

@@ -96,14 +96,20 @@ export class CommandHandler {
     ).trim();
   }
 
-  #isCommandText(text) {
-    if (!text) return false;
+  #parseQuickCmd(text) {
+    if (!text) return null;
     const prefix = this.#matchPrefix(text);
-    if (!prefix) return false;
-    const invoked = text.slice(prefix.length).trim().split(/\s+/, 1)[0]?.toLowerCase();
-    if (!invoked) return false;
+    if (!prefix) return null;
+    const args = text.slice(prefix.length).trim().split(/\s+/);
+    const invoked = args.shift()?.toLowerCase();
+    if (!invoked) return null;
     const cmdName = this.#aliases.get(invoked) || invoked;
-    return this.#commands.has(cmdName);
+    if (!this.#commands.has(cmdName)) return null;
+    return { cmdName, invoked, args };
+  }
+
+  #isCommandText(text) {
+    return Boolean(this.#parseQuickCmd(text));
   }
 
   #claimKey(map, key, ttlMs, maxSize) {
@@ -125,23 +131,43 @@ export class CommandHandler {
     const msgId = rawMsg.key?.id;
     const isGroupChat = Boolean(chatId?.endsWith('@g.us'));
     const quickText = this.#quickCommandText(rawMsg.message);
+    const quick = this.#parseQuickCmd(quickText);
+    const botNum = bot.number || '';
+    const subManager = bot.subbots || globalThis.subbots;
+    const fromMe = Boolean(rawMsg.key?.fromMe);
 
-    if (isGroupChat && bot.isSubbot) {
+    if (quick?.cmdName === 'self' && !bot.isSubbot && isGroupChat) {
+      const pNum = String(rawMsg.key?.participantAlt || rawMsg.key?.participant || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+      if (pNum && subManager?.has(pNum)) return;
+    }
+
+    if (isGroupChat) {
       const grp = db.getGroup(chatId);
-      if (grp?.subbotDisabled) {
-        const prefix = this.#matchPrefix(quickText);
-        const parts = prefix ? quickText.slice(prefix.length).trim().toLowerCase().split(/\s+/) : [];
-        const isReactivate = ['subbot', 'serbot', 'jadibot'].includes(parts[0]) && parts[1] === 'on';
-        if (!isReactivate) return;
+      const isGroupOff = Boolean(grp?.botDisabled);
+      const isSelfOff = Boolean(botNum && Array.isArray(grp?.disabledBots) && grp.disabledBots.includes(botNum));
+      const isLegacySubOff = Boolean(bot.isSubbot && grp?.subbotDisabled);
+
+      if (isGroupOff || isSelfOff || isLegacySubOff) {
+        const isBotOn = quick?.cmdName === 'bot' && (quick.invoked === 'boton' || quick.args[0]?.toLowerCase() === 'on');
+        if (!isBotOn) return;
+      }
+
+      if (grp?.primaryBot && grp.primaryBot !== botNum) {
+        const isDelPrimary = quick?.cmdName === 'delprimary';
+        const isSetPrimaryOffline = quick?.cmdName === 'setprimary' && !subManager?.isBotConnected(grp.primaryBot);
+        const isSubSelfControl = bot.isSubbot && fromMe && (quick?.cmdName === 'self' || quick?.cmdName === 'bot');
+        if (!isDelPrimary && !isSetPrimaryOffline && !isSubSelfControl) return;
       }
     }
 
-    if (isGroupChat && msgId && !this.#claimKey(this.#seenMsgs, `${chatId}:${msgId}`, 15_000, 500)) {
+    const isOwnSubControl = isGroupChat && bot.isSubbot && fromMe && (quick?.cmdName === 'self' || quick?.cmdName === 'bot');
+    const dedupKey = isOwnSubControl ? `${chatId}:${msgId}:${botNum}` : `${chatId}:${msgId}`;
+    if (isGroupChat && msgId && !this.#claimKey(this.#seenMsgs, dedupKey, 15_000, 500)) {
       return;
     }
 
     let alreadyRead = false;
-    if (this.#isCommandText(quickText)) {
+    if (quick) {
       alreadyRead = true;
       bot.sock?.readMessages([rawMsg.key]).catch(() => {});
     }
@@ -193,7 +219,11 @@ export class CommandHandler {
   async handleParticipants(bot, update) {
     serializer.invalidateGroup(update.id);
     const group = db.getGroup(update.id);
+    const botNum = bot.number || '';
+    if (group?.botDisabled) return;
+    if (botNum && Array.isArray(group?.disabledBots) && group.disabledBots.includes(botNum)) return;
     if (bot.isSubbot && group?.subbotDisabled) return;
+    if (group?.primaryBot && group.primaryBot !== botNum) return;
     const evKey = `${update.id}:${update.action}:${(update.participants || []).join(',')}`;
     if (!this.#claimKey(this.#seenEvents, evKey, 10_000, 200)) return;
     const personality = resolvePersonality(group?.personality, 'welcome');
