@@ -11,8 +11,10 @@ const resolveParticipantId = m => {
 
 export async function applyPunishment(m, { bot, db, group, reason }) {
   const personality = resolvePersonality(group?.personality, 'antilink');
+  const divider = personality.menu?.divider;
   const e1 = personality.emoji('🍙');
   const e2 = personality.emoji('🌳');
+  const e3 = personality.emoji('✨');
   const targetId = resolveParticipantId(m);
   const tag = `@${m.senderNumber || targetId.split('@')[0]}`;
 
@@ -24,7 +26,13 @@ export async function applyPunishment(m, { bot, db, group, reason }) {
       delete warnings[m.sender];
       db.updateGroup(m.chat, { warnings });
       await bot.send(m.chat, {
-        text: `${e1} ${tag} superó las 3 advertencias (${reason}) y fue eliminado del grupo.`,
+        text: [
+          divider,
+          `${e1} *Usuario eliminado* ${e3}`,
+          `> ${e2} *Usuario:* ${tag}`,
+          `> *Motivo:* Superó las 3 advertencias (${reason})`,
+          divider,
+        ].filter(Boolean).join('\n'),
         mentions: [targetId],
       });
       await bot.sock.groupParticipantsUpdate(m.chat, [targetId], 'remove').catch(() => {});
@@ -34,14 +42,27 @@ export async function applyPunishment(m, { bot, db, group, reason }) {
     warnings[m.sender] = count;
     db.updateGroup(m.chat, { warnings });
     await bot.send(m.chat, {
-      text: `${e2} ${tag} recibió una advertencia por ${reason} (${count}/3). Al superar 3 advertencias será eliminado.`,
+      text: [
+        divider,
+        `${e2} *Advertencia (${count}/3)* ${e3}`,
+        `> ${e1} *Usuario:* ${tag}`,
+        `> *Motivo:* ${reason}`,
+        `> Al superar *3* advertencias será eliminado.`,
+        divider,
+      ].filter(Boolean).join('\n'),
       mentions: [targetId],
     });
     return;
   }
 
   await bot.send(m.chat, {
-    text: `${e1} ${tag} fue eliminado por ${reason}.`,
+    text: [
+      divider,
+      `${e1} *Usuario eliminado* ${e3}`,
+      `> ${e2} *Usuario:* ${tag}`,
+      `> *Motivo:* ${reason}`,
+      divider,
+    ].filter(Boolean).join('\n'),
     mentions: [targetId],
   });
   await bot.sock.groupParticipantsUpdate(m.chat, [targetId], 'remove').catch(() => {});

@@ -6,22 +6,27 @@ export default {
   admin: true,
   async execute(m, { personality, db, args, prefix }) {
     const opt = args[0]?.toLowerCase();
+    const divider = personality.menu?.divider;
+    const e1 = personality.emoji('🍙');
+    const e2 = personality.emoji('🌳');
+    const e3 = personality.emoji('✨');
+
     if (opt === 'on' || opt === 'off') {
       const advertencias = opt === 'on';
       db.updateGroup(m.chat, { advertencias });
       await m.react('✅');
       return m.reply(
-        `${personality.emoji('🌳')} Advertencias ${advertencias ? 'activadas' : 'desactivadas'} en este grupo. ` +
+        `${e1} *Advertencias ${advertencias ? 'activadas' : 'desactivadas'}* ${e3}\n` +
         (advertencias
-          ? 'Al superar las 3 advertencias el usuario será eliminado.'
-          : 'Los infractores serán eliminados inmediatamente.')
+          ? `> ${e2} Al superar las *3* advertencias el usuario será eliminado.`
+          : `> ${e2} Los infractores serán eliminados inmediatamente.`)
       );
     }
 
     if (opt === 'reset') {
       const target = m.mentionedJid[0] || m.quoted?.sender;
       if (!target) {
-        return m.reply(`${personality.emoji('🌳')} Menciona o cita al usuario para reiniciar sus advertencias.`);
+        return m.reply(`> ${e2} Menciona o cita al usuario para reiniciar sus advertencias.`);
       }
       const group = db.getGroup(m.chat);
       const warnings = { ...(group.warnings || {}) };
@@ -29,15 +34,20 @@ export default {
       db.updateGroup(m.chat, { warnings });
       await m.react('✅');
       return m.reply({
-        text: `${personality.emoji('🌳')} Advertencias reiniciadas para @${target.split('@')[0]}.`,
+        text: `${e2} Advertencias reiniciadas para @${target.split('@')[0]} ${e3}`,
         mentions: [target],
       });
     }
 
     const group = db.getGroup(m.chat);
-    return m.reply(
-      `${personality.emoji('🌳')} Advertencias: ${group.advertencias ? 'Activadas (máx. 3)' : 'Desactivadas'}. ` +
-      `Usa ${prefix}advertencias on, ${prefix}advertencias off o ${prefix}advertencias reset @usuario.`
-    );
+    return m.reply([
+      divider,
+      `${e1} *Sistema de Advertencias* ${e3}`,
+      `> ${e2} *Estado:* ${group.advertencias ? 'Activadas (máx. 3)' : 'Desactivadas'}`,
+      `• *${prefix}advertencias on* — Activar advertencias`,
+      `• *${prefix}advertencias off* — Expulsión directa`,
+      `• *${prefix}advertencias reset @user* — Limpiar advertencias`,
+      divider,
+    ].filter(Boolean).join('\n'));
   },
 };

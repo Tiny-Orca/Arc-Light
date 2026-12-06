@@ -6,15 +6,29 @@ export default {
   admin: true,
   async execute(m, { personality, db, args, prefix }) {
     const opt = args[0]?.toLowerCase();
+    const divider = personality.menu?.divider;
+    const e1 = personality.emoji('🍙');
+    const e2 = personality.emoji('🌳');
+    const e3 = personality.emoji('✨');
+
     if (opt === 'on' || opt === 'off') {
       const antistatus = opt === 'on';
       db.updateGroup(m.chat, { antistatus });
       await m.react('✅');
-      return m.reply(`${personality.emoji('🌳')} Anti-Status ${antistatus ? 'activado' : 'desactivado'} en este grupo.`);
+      return m.reply(
+        `${e1} *Anti-Status ${antistatus ? 'activado' : 'desactivado'}* ${e3}\n` +
+        `> ${e2} ${antistatus ? 'Las menciones de estado serán eliminadas.' : 'Ya no se bloquearán menciones de estado.'}`
+      );
     }
+
     const group = db.getGroup(m.chat);
-    return m.reply(
-      `${personality.emoji('🌳')} Anti-Status: ${group.antistatus ? 'Activado' : 'Desactivado'}. Usa ${prefix}antistatus on o ${prefix}antistatus off.`
-    );
+    return m.reply([
+      divider,
+      `${e1} *Configuración de Anti-Status* ${e3}`,
+      `> ${e2} *Estado:* ${group.antistatus ? 'Activado' : 'Desactivado'}`,
+      `• *${prefix}antistatus on* — Activar protección`,
+      `• *${prefix}antistatus off* — Desactivar protección`,
+      divider,
+    ].filter(Boolean).join('\n'));
   },
 };
