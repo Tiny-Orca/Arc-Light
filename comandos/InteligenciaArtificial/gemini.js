@@ -9,9 +9,7 @@ export default {
     }
     await m.react('🕓');
     try {
-      const res = await fetch(`https://stillgrove.onrender.com/gemini?q=${encodeURIComponent(prompt)}`, {
-        signal: AbortSignal.timeout(60000),
-      });
+      const res = await api('/gemini', { q: prompt });
       if (!res.ok) throw new Error(`La API respondió ${res.status}`);
       const data = await res.json();
       if (!data?.text) throw new Error('No se recibió respuesta de Gemini.');

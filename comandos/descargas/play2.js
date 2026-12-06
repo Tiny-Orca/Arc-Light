@@ -20,17 +20,14 @@ class LiveSteps {
   }
 
   async update(id, header, body, title = header, inProgress = true, { force = false, next = null } = {}) {
-    const entry = { id, header, body };
-    const index = this.entries.findIndex(x => x.id === id);
-    if (index < 0) this.entries.push(entry);
-    else this.entries[index] = entry;
-    if (next) {
-      const i = this.entries.findIndex(x => x.id === next.id);
-      if (i < 0) this.entries.push(next);
-      else this.entries[i] = next;
-    }
+    const upsert = item => {
+      const i = this.entries.findIndex(x => x.id === item.id);
+      if (i < 0) this.entries.push(item);
+      else this.entries[i] = item;
+    };
+    upsert({ id, header, body });
+    if (next) upsert(next);
     if (this.disabled) return;
-    // Agrupar estados cercanos; el estado final nunca se omite.
     if (this.sent && inProgress && !force && Date.now() - this.lastEditAt < 3000) return;
 
     const data = Buffer.from(JSON.stringify({
@@ -38,12 +35,7 @@ class LiveSteps {
       response_id: this.responseId,
       sections: [
         section({ __typename: 'GenAIMarkdownTextUXPrimitive', text: '' }),
-        section({
-          __typename: 'GenAIBotProgressStatusPrimitive',
-          title,
-          is_in_progress: inProgress,
-          icon: 'THINKING',
-        }),
+        section({ __typename: 'GenAIBotProgressStatusPrimitive', title, is_in_progress: inProgress, icon: 'THINKING' }),
       ],
       embedded_screens: [{
         __typename: 'FOAUnifiedResponseEmbeddedScreen',
@@ -52,22 +44,22 @@ class LiveSteps {
           __typename: 'FOAEmbeddedScreenContentTabbed',
           tabs: [{
             __typename: 'FOAUnifiedResponseTab',
-            id: 'steps', tab_header: 'Steps', sections: [],
-            step_entries: this.entries.map(({ header, body }) => ({
-              __typename: 'GenAIStepThoughtEntry', header, body,
-            })),
+            id: 'steps',
+            tab_header: 'Steps',
+            sections: [],
+            step_entries: this.entries.map(({ header, body }) => ({ __typename: 'GenAIStepThoughtEntry', header, body })),
           }],
         }],
       }],
     }));
 
-    // El contenido interno conserva exactamente la variante 1.
     const content = {
       richResponseMessage: {
         messageType: 1,
         unifiedResponse: { data },
         contextInfo: {
-          forwardingScore: 3, isForwarded: true,
+          forwardingScore: 3,
+          isForwarded: true,
           forwardedAiBotMessageInfo: { botJid: '259786046210223@bot' },
           forwardOrigin: 4,
           botMessageSharingInfo: { botEntryPointOrigin: 1, forwardScore: 4 },
@@ -89,13 +81,9 @@ class LiveSteps {
 
     try {
       if (!this.sent) {
-        await this.sock.relayMessage(this.chat, {
-          botForwardedMessage: { message: content },
-        }, { messageId: this.messageId });
+        await this.sock.relayMessage(this.chat, { botForwardedMessage: { message: content } }, { messageId: this.messageId });
         this.sent = true;
       } else {
-        // El wrapper externo es el mismo tipo de mensaje que el original.
-        // La clave apunta exclusivamente al mensaje original, nunca a otro.
         await this.sock.relayMessage(this.chat, {
           botForwardedMessage: {
             message: {
@@ -111,7 +99,6 @@ class LiveSteps {
       }
       this.lastEditAt = Date.now();
     } catch (error) {
-      // Un fallo de la interfaz no debe cancelar la descarga.
       this.disabled = true;
       console.warn('[play2] No se pudo actualizar Steps:', error.message);
     }
@@ -132,8 +119,6 @@ export default {
       const id = yt.extractId(text);
       await progress.update('search', id ? 'Resolviendo enlace' : 'Buscando video', id ? 'Consultando información del enlace de YouTube.' : `Búsqueda: ${text}`, 'Buscando video…');
       const info = id ? await yt.getInfo(id) : await yt.search(text);
-      // Publicar el éxito de la búsqueda inmediatamente, incluso si tardó menos de 3 segundos.
-      // El siguiente paso queda activo en el mismo mensaje; la búsqueda queda completada.
       await progress.update('search', 'Video encontrado correctamente', `${info.title}\n${info.author || 'Desconocido'} · ${info.duration || 'N/A'}`, 'Video encontrado · Preparando MP4…', true, {
         force: true,
         next: { id: 'api', header: 'Preparando MP4', body: 'Solicitando archivo al servidor.' },
@@ -142,7 +127,6 @@ export default {
       const caption = `${personality.emoji('🍙')} Título: *${info.title}*\n\`Canal:\` ${info.author || 'Desconocido'}\n\`Duración:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
       const { buffer, filename, quality } = await yt.download(info.url, async event => {
         if (event.type === 'request') {
-          // La solicitud ya aparece en el estado de búsqueda exitosa; no emitir un mensaje redundante.
           await progress.update('api', 'Preparando MP4', `Solicitando ${event.quality} al servidor.`, 'Preparando MP4…');
         } else if (event.type === 'ready') {
           await progress.update('api', 'MP4 disponible', `Calidad: ${event.quality}.`, 'Iniciando descarga…', true, {
@@ -154,7 +138,6 @@ export default {
           const title = percent === null ? `Descargando · ${mb(event.received)}` : `Descargando video · ${percent}%`;
           await progress.update('download', 'Descargando archivo', `${amount}${event.speed ? ` · ${mb(event.speed)}/s` : ''}`, title);
         } else if (event.type === 'done') {
-          // Guardar el resultado y pasar al envío en una sola actualización.
           await progress.update('download', 'Descarga completada', `${mb(event.received)} · 100%`, 'Enviando video a WhatsApp…', true, {
             next: { id: 'send', header: 'Enviando video', body: 'MP4 listo para enviar.' },
           });
@@ -173,8 +156,7 @@ export default {
 };
 
 class YtVideo {
-  #api = 'https://fvch-un.onrender.com/video';
-  #qualities = ['720p', '480p', '360p'];
+  #qualities = ['720', '480', '360'];
   #idRe = /(?:youtu\.be\/|youtube\.com\/(?:watch\?.*v=|embed\/|v\/|shorts\/))([a-zA-Z0-9_-]{11})/;
   #hdr = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36', 'Accept-Language': 'es-ES,es;q=0.9', Cookie: 'SOCS=CAI' };
   #fmtDate = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -183,8 +165,9 @@ class YtVideo {
   extractId(s = '') { return s.trim().match(this.#idRe)?.[1] || null; }
 
   #json(html, marker) {
-    const start = html.indexOf('{', html.indexOf(marker));
-    if (start < 0 || !html.includes(marker)) return null;
+    const pos = html.indexOf(marker);
+    const start = pos < 0 ? -1 : html.indexOf('{', pos);
+    if (start < 0) return null;
     for (let i = start, d = 0, str = false, esc = false; i < html.length; i++) {
       const c = html[i];
       if (esc) { esc = false; continue; }
@@ -219,13 +202,13 @@ class YtVideo {
   async search(query) {
     const res = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=es`, { headers: this.#hdr, signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`YouTube respondió ${res.status}`);
-    const data = this.#json(await res.text(), 'ytInitialData =');
-    const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+    const sections = this.#json(await res.text(), 'ytInitialData =')?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
     for (const sec of sections) {
       const v = sec?.itemSectionRenderer?.contents?.find(i => i.videoRenderer?.videoId)?.videoRenderer;
       if (!v) continue;
       return {
-        id: v.videoId, url: `https://www.youtube.com/watch?v=${v.videoId}`,
+        id: v.videoId,
+        url: `https://www.youtube.com/watch?v=${v.videoId}`,
         title: v.title?.runs?.map(r => r.text).join('') || 'Sin título',
         author: v.ownerText?.runs?.[0]?.text || 'Desconocido',
         duration: v.lengthText?.simpleText || 'En vivo',
@@ -264,7 +247,8 @@ class YtVideo {
       } catch {}
     }
     if (!info.title) {
-      const o = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, { signal: AbortSignal.timeout(15000) }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+      const o = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, { signal: AbortSignal.timeout(15000) })
+        .then(r => (r.ok ? r.json() : {})).catch(() => ({}));
       info.title = o.title || 'Sin título';
       info.author = info.author || o.author_name || 'Desconocido';
     }
@@ -273,38 +257,34 @@ class YtVideo {
 
   async download(videoUrl, onProgress = async () => {}) {
     const q = this.#qualities[Math.floor(Math.random() * this.#qualities.length)];
-    await onProgress({ type: 'request', quality: q });
-    const res = await fetch(`${this.#api}?url=${encodeURIComponent(videoUrl)}&quality=${q}`, { signal: AbortSignal.timeout(180000) });
+    await onProgress({ type: 'request', quality: `${q}p` });
+    const res = await api('/ytv', { url: videoUrl, quality: q }, { timeout: 180000 });
     if (!res.ok) throw new Error(`API de video respondió ${res.status}`);
     const data = await res.json();
-    if (!data?.status || !data?.media?.url) throw new Error('No se pudo obtener el video.');
-    const quality = data.media.quality || q;
+    if (!data?.url) throw new Error(data?.error || 'No se pudo obtener el video.');
+    const quality = data.calidad || `${q}p`;
     await onProgress({ type: 'ready', quality });
-    const file = await fetch(data.media.url, { signal: AbortSignal.timeout(300000) });
+    const file = await fetch(data.url, { signal: AbortSignal.timeout(300000) });
     if (!file.ok || !file.body) throw new Error(`Error al descargar el MP4 (${file.status})`);
     const encoding = file.headers.get('content-encoding');
     const length = Number(file.headers.get('content-length'));
     const total = (!encoding || encoding === 'identity') && Number.isSafeInteger(length) && length > 0 ? length : null;
     const chunks = [];
-    let received = 0;
-    let lastUpdate = Date.now();
-    let lastBytes = 0;
+    let received = 0, lastUpdate = Date.now(), lastBytes = 0;
     await onProgress({ type: 'progress', received, total, speed: 0 });
     for await (const chunk of file.body) {
       chunks.push(Buffer.from(chunk));
       received += chunk.byteLength;
       const now = Date.now();
       if (now - lastUpdate >= 2000) {
-        const speed = (received - lastBytes) * 1000 / (now - lastUpdate);
-        await onProgress({ type: 'progress', received, total, speed });
-        lastUpdate = Date.now();
+        await onProgress({ type: 'progress', received, total, speed: (received - lastBytes) * 1000 / (now - lastUpdate) });
+        lastUpdate = now;
         lastBytes = received;
       }
     }
     if (!received) throw new Error('El MP4 recibido está vacío.');
     if (total && received !== total) throw new Error('El MP4 recibido está incompleto.');
-    const buffer = Buffer.concat(chunks, received);
     await onProgress({ type: 'done', received, total });
-    return { buffer, filename: data.media.filename || `${data.id || 'video'}.mp4`, quality };
+    return { buffer: Buffer.concat(chunks, received), filename: data.archivo || 'video.mp4', quality };
   }
 }
