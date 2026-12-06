@@ -170,7 +170,6 @@ class SubbotClient {
           this.#codeTimer = null;
           this.#linkTimer = setTimeout(async () => {
             if (!this.connected) {
-              await callbacks.onError?.(new Error('El código expiró sin vincularse.'));
               await this.manager.stop(this.id, { deleteSession: true });
             }
           }, LINK_TIMEOUT_MS);
