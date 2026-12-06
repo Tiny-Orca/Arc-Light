@@ -19,11 +19,21 @@ export class MessageSerializer {
 
   #unwrapMessage(message) {
     if (!message) return null;
+    const wrappers = [
+      'ephemeralMessage',
+      'viewOnceMessage',
+      'viewOnceMessageV2',
+      'viewOnceMessageV2Extension',
+      'documentWithCaptionMessage',
+      'deviceSentMessage',
+      'editedMessage',
+    ];
     let content = message;
-    if (content.ephemeralMessage) content = content.ephemeralMessage.message;
-    if (content.viewOnceMessage) content = content.viewOnceMessage.message;
-    if (content.viewOnceMessageV2) content = content.viewOnceMessageV2.message;
-    if (content.documentWithCaptionMessage) content = content.documentWithCaptionMessage.message;
+    for (let i = 0; i < 8 && content && typeof content === 'object'; i++) {
+      const wrapper = wrappers.find(w => content[w]?.message);
+      if (!wrapper) break;
+      content = content[wrapper].message;
+    }
     return content;
   }
 
