@@ -119,9 +119,16 @@ class SubbotClient {
     if (this.#isClosing) return;
 
     const isRegistered = Boolean(state.creds?.registered || state.creds?.account);
+    const flushCreds = () => {
+      clearTimeout(this.#saveTimer);
+      this.#saveTimer = null;
+      return rawSaveCreds().catch(() => {});
+    };
     const saveCreds = () => {
+      if (!this.connected) return flushCreds();
       clearTimeout(this.#saveTimer);
       this.#saveTimer = setTimeout(() => {
+        this.#saveTimer = null;
         rawSaveCreds().catch(() => {});
       }, 2000);
       this.#saveTimer.unref?.();
@@ -130,7 +137,7 @@ class SubbotClient {
     const sock = makeWASocket({
       ...(version && { version }),
       logger,
-      browser: Browsers.ubuntu('Chrome'),
+      browser: Browsers.macOS('Chrome'),
       auth: {
         creds: state.creds,
         keys: makeCacheableSignalKeyStore(state.keys, logger),
@@ -201,7 +208,8 @@ class SubbotClient {
         const code = lastDisconnect?.error?.output?.statusCode;
 
         if (code === DisconnectReason.restartRequired) {
-          this.#scheduleReconnect(1000, callbacks);
+          await flushCreds();
+          this.#scheduleReconnect(1500, callbacks);
           return;
         }
 
