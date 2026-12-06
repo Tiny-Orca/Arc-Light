@@ -9,7 +9,7 @@ export default {
     const divider = personality.menu?.divider;
     const e1 = personality.emoji('🍙');
     const e2 = personality.emoji('🌳');
-    const e3 = personality.emoji('✨');
+    const e3 = personality.emoji('🍁');
 
     if (opt === 'on' || opt === 'off') {
       const advertencias = opt === 'on';

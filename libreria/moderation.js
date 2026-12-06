@@ -27,7 +27,7 @@ export async function applyPunishment(m, { bot, db, group, reason }) {
   const personality = resolvePersonality(group?.personality, 'antilink');
   const e1 = personality.emoji('🍙');
   const e2 = personality.emoji('🌳');
-  const e3 = personality.emoji('✨');
+  const e3 = personality.emoji('🍁');
   const { kickId, mentionId, tag } = resolveTarget(m);
 
   if (group.advertencias) {

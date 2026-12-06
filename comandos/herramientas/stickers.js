@@ -21,7 +21,7 @@ const buildExif = (packName, publisher) => {
     'sticker-pack-id': crypto.randomUUID(),
     'sticker-pack-name': packName,
     'sticker-pack-publisher': publisher,
-    emojis: ['✨'],
+    emojis: ['🍁'],
   }));
   const header = Buffer.from([
     0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00,
@@ -208,7 +208,7 @@ export default {
           stickers: converted.map(s => ({
             fileName: s.fileName,
             isAnimated: s.isAnimated,
-            emojis: ['✨'],
+            emojis: ['🍁'],
             accessibilityLabel: packName,
             isLottie: false,
             mimetype: 'image/webp',

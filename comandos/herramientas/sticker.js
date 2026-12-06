@@ -168,7 +168,7 @@ class Sticker {
       .join(' ')
       .trim();
 
-    const emoji = personality.emoji('✨');
+    const emoji = personality.emoji('🍁');
 
     if (!raw) {
       return {
@@ -659,7 +659,7 @@ class Sticker {
     {
       packname = 'Arc | © By Naut, SoyMaycol',
       author = 'Naut, SoyMaycol',
-      emoji = '✨'
+      emoji = '🍁'
     } = {}
   ) {
     const id = crypto

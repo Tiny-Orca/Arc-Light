@@ -8,22 +8,8 @@ export default {
     const divider = personality.menu?.divider;
     const e1 = personality.emoji('🍙');
     const e2 = personality.emoji('🌳');
-    const e3 = personality.emoji('✨');
+    const e3 = personality.emoji('🍁');
     const action = (args[0] || '').toLowerCase();
-
-    if (action === 'help' || action === 'ayuda') {
-      return m.reply([
-        divider,
-        `${e1} *Sub-Bots (${globalThis.botName})* ${e3}`,
-        `• *${prefix}subbot* — _Vincula tu propio número_`,
-        `• *${prefix}subbot <número>* — _Vincula un número específico_`,
-        `• *${prefix}subbot status* — _Ver estado de tu Sub-Bot_`,
-        `• *${prefix}subbot stop* — _Cerrar y eliminar tu Sub-Bot_`,
-        `• *${prefix}subbot on / off* — _Activar o desactivar Sub-Bots en el grupo (admins)_`,
-        `• *${prefix}bots* — _Ver sockets activos_`,
-        divider,
-      ].filter(Boolean).join('\n'));
-    }
 
     if (action === 'on' || action === 'off') {
       if (!m.isGroup) return m.reply(`> ${e2} _Este ajuste solo funciona en grupos._`);

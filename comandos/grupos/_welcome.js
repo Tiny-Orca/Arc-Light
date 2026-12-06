@@ -102,7 +102,7 @@ const flushBatch = async key => {
   const divider = personality.menu?.divider;
   const e1 = personality.emoji('🍙');
   const e2 = personality.emoji('🌳');
-  const e3 = personality.emoji('✨');
+  const e3 = personality.emoji('🍁');
 
   const line = action === 'add'
     ? (plural

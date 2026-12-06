@@ -38,7 +38,7 @@ const personalities = {
       play: { emojis: { '🕓': '🎧', '🍙': '🎵' } },
       play2: { emojis: { '🕓': '🎬', '🍙': '🎞️' } },
       tema: { emojis: { '🕓': '🎨' } },
-      s: { emojis: { '🕓': '🎀', '✨': '💫' } },
+      s: { emojis: { '🕓': '🎀' } },
       canvas: { emojis: { '🕓': '🖌️' } },
       pull: { emojis: { '🕓': '📦' } },
     },

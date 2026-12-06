@@ -6,7 +6,7 @@ export default {
     if (!subbots) return m.reply(`> ${personality.emoji('🌳')} _El gestor de Sub-Bots no está disponible._`);
     const e1 = personality.emoji('🍙');
     const e2 = personality.emoji('🌳');
-    const e3 = personality.emoji('✨');
+    const e3 = personality.emoji('🍁');
 
     const targetArg = m.isOwner
       ? (m.mentionedJid[0] || m.quoted?.sender || args[0] || m.senderNumber)
