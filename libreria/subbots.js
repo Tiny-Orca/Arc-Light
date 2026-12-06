@@ -38,6 +38,7 @@ async function getSharedVersion() {
 class SubbotClient {
   #sock = null;
   #msgStore = new Map();
+  #sentIds = new Set();
   #saveTimer = null;
   #reconnectTimer = null;
   #codeTimer = null;
@@ -80,6 +81,10 @@ class SubbotClient {
   async send(jid, content, options = {}) {
     if (!this.#sock) throw new Error('Sub-Bot no conectado');
     const res = await this.#sock.sendMessage(jid, content, options);
+    if (res?.key?.id) {
+      this.#sentIds.add(res.key.id);
+      if (this.#sentIds.size > 200) this.#sentIds.delete(this.#sentIds.values().next().value);
+    }
     if (res?.message) this.#remember(res.key, res.message);
     this.#stats.messagesOut++;
     return res;
@@ -234,7 +239,7 @@ class SubbotClient {
         const jid = msg.key?.remoteJid;
         if (!msg.message || !jid || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue;
         this.#remember(msg.key, msg.message);
-        if (msg.key.fromMe) continue;
+        if (!msg.key.fromMe || this.#sentIds.has(msg.key.id)) continue;
         this.#stats.messagesIn++;
         void this.manager.handleMessage(this, msg);
       }
@@ -271,6 +276,7 @@ class SubbotClient {
     this.#clearTimers();
     this.#destroySocket();
     this.#msgStore.clear();
+    this.#sentIds.clear();
     if (deleteSession) {
       await rm(this.sessionDir, { recursive: true, force: true }).catch(() => {});
     }

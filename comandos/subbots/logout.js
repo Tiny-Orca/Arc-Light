@@ -14,13 +14,13 @@ export default {
     const num = String(target || '').split(':')[0].split('@')[0].replace(/\D/g, '');
 
     if (!num) {
-      return m.reply(`> ${e2} No pude detectar tu número. Envíalo así:\n> *${prefix}logout 504xxxxxxx*`);
+      return m.reply(`> ${e2} No se pudo detectar tu número real. Indícalo así:\n> *${prefix}logout 504xxxxxxx*`);
     }
 
     const stopped = await subbots.stop(num, { deleteSession: true });
-    if (!stopped) return m.reply(`> ${e2} No se encontró ninguna sesión de Sub-Bot para \`+${num}\`.`);
+    if (!stopped) return m.reply(`> ${e2} No se encontró ninguna sesión de Sub-Bot activa para \`+${num}\`.`);
 
     await m.react('✅');
-    return m.reply(`${e1} Sesión de Sub-Bot \`+${num}\` *cerrada y eliminada* ${e3}`);
+    return m.reply(`${e1} Sesión de Sub-Bot \`+${num}\` *desconectada y eliminada correctamente* ${e3}`);
   },
 };

@@ -2,7 +2,7 @@ export default {
   name: 'subbot',
   aliases: ['serbot', 'jadibot', 'code'],
   description: 'Vincula tu número como Sub-Bot mediante código de emparejamiento.',
-  async execute(m, { args, bot, db, subbots, personality, prefix, utils }) {
+  async execute(m, { args, bot, subbots, personality, prefix }) {
     const e1 = personality.emoji('🍙');
     const e2 = personality.emoji('🌳');
     const e3 = personality.emoji('🍁');
@@ -10,31 +10,9 @@ export default {
 
     const action = (args[0] || '').toLowerCase();
 
-    if (action === 'on' || action === 'off') {
-      if (!m.isGroup) return m.reply(`> ${e2} Este ajuste solo funciona en grupos.`);
-      if (!m.isAdmin && !m.isOwner) return m.reply(`> ${e2} Necesitas ser administrador para cambiar esto.`);
-      const disabled = action === 'off';
-      db.updateGroup(m.chat, { subbotDisabled: disabled });
-      await m.react('✅');
-      return m.reply(`${e1} *Sub-Bots* \`${disabled ? 'desactivados' : 'activados'}\` en este grupo ${e3}
-> ${e2} _${disabled ? 'Los Sub-Bots ignorarán mensajes aquí.' : 'Los Sub-Bots ya pueden responder aquí.'}_`);
-    }
-
-    if (action === 'status' || action === 'estado') {
-      const num = resolvePhone(m, args[1]);
-      if (!num) return m.reply(`> ${e2} No pude detectar tu número. Usa:\n> *${prefix}subbot status 504xxxxxxx*`);
-      const client = subbots.get(num);
-      if (!client) return m.reply(`> ${e2} No tienes un Sub-Bot activo para \`+${num}\`.`);
-      const uptime = utils.formatUptime(client.stats.uptimeMs);
-      return m.reply(`${e1} *Estado de Sub-Bot* ${e3}
-> • *Número:* \`+${client.number}\`
-> • *Estado:* \`${client.connected ? 'Conectado' : 'Conectando...'}\`
-> • *Activo:* \`${uptime}\``);
-    }
-
     if (action === 'stop' || action === 'del' || action === 'delete') {
       const num = m.isOwner && args[1] ? onlyDigits(args[1]) : resolvePhone(m, args[1]);
-      if (!num) return m.reply(`> ${e2} No pude detectar tu número. Usa:\n> *${prefix}subbot stop 504xxxxxxx*`);
+      if (!num) return m.reply(`> ${e2} No se pudo detectar tu número real. Indícalo así:\n> *${prefix}subbot stop 504xxxxxxx*`);
       const stopped = await subbots.stop(num, { deleteSession: true });
       if (!stopped) return m.reply(`> ${e2} No se encontró ninguna sesión para \`+${num}\`.`);
       await m.react('✅');
@@ -44,7 +22,7 @@ export default {
     const phoneArg = action === 'create' || action === 'crear' ? args[1] : args[0];
     const num = resolvePhone(m, phoneArg);
     if (!num) {
-      return m.reply(`> ${e2} No pude detectar tu número. Envíalo con código de país así:
+      return m.reply(`> ${e2} No se pudo detectar tu número real. Indícalo con código de país así:
 > *${prefix}code 504xxxxxxx*`);
     }
 
@@ -54,11 +32,11 @@ export default {
 
     if (!m.isOwner) {
       const wait = (cooldowns.get(m.sender) || 0) + COOLDOWN_MS - Date.now();
-      if (wait > 0) return m.reply(`> ${e2} Espera *${Math.ceil(wait / 1000)}s* antes de pedir otro código.`);
+      if (wait > 0) return m.reply(`> ${e2} Por favor, espera *${Math.ceil(wait / 1000)}s* antes de solicitar otro código.`);
     }
 
     if (subbots.count >= subbots.maxSubbots) {
-      return m.reply(`> ${e2} Se alcanzó el límite de *${subbots.maxSubbots}* Sub-Bots activos.`);
+      return m.reply(`> ${e2} Se ha alcanzado el límite máximo de *${subbots.maxSubbots}* Sub-Bots activos.`);
     }
 
     cooldowns.set(m.sender, Date.now());
@@ -87,8 +65,8 @@ export default {
         },
         onOpen: async () => {
           await m.react('✅');
-          await m.reply(`${e1} *Sub-Bot conectado con éxito* \`+${num}\` ${e3}
-> ${e2} _Tu número ya puede responder comandos._`);
+          await m.reply(`${e1} *Sub-Bot vinculado correctamente* \`+${num}\` ${e3}
+> ${e2} _La sesión se encuentra activa y lista para responder comandos._`);
         },
         onError: async err => {
           await m.react('❌');
