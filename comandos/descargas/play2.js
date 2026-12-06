@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'crypto';
 
 const section = primitive => ({
   __typename: 'GenAIUnifiedResponseSection',
@@ -110,46 +110,46 @@ export default {
   aliases: ['ytmp4', 'video'],
   description: 'Busca y descarga un video de YouTube en MP4',
   async execute(m, { personality, bot, text, prefix }) {
-    if (!text?.trim()) return m.reply(`> ${personality.emoji('🌳')} Ingresa el nombre o enlace de YouTube.\nEjemplo: *${prefix}play2* video de naturaleza`);
+    if (!text?.trim()) return m.reply(`> ${personality.emoji('ðŸŒ³')} Ingresa el nombre o enlace de YouTube.\nEjemplo: *${prefix}play2* video de naturaleza`);
     const progress = new LiveSteps(bot.sock, m.chat);
     const yt = new YtVideo();
     const started = Date.now();
     try {
-      await m.react('🕓');
+      await m.react('ðŸ•“');
       const id = yt.extractId(text);
-      await progress.update('search', id ? 'Resolviendo enlace' : 'Buscando video', id ? 'Consultando información del enlace de YouTube.' : `Búsqueda: ${text}`, 'Buscando video…');
+      await progress.update('search', id ? 'Resolviendo enlace' : 'Buscando video', id ? 'Consultando informaciÃ³n del enlace de YouTube.' : `BÃºsqueda: ${text}`, 'Buscando videoâ€¦');
       const info = id ? await yt.getInfo(id) : await yt.search(text);
-      await progress.update('search', 'Video encontrado correctamente', `${info.title}\n${info.author || 'Desconocido'} · ${info.duration || 'N/A'}`, 'Video encontrado · Preparando MP4…', true, {
+      await progress.update('search', 'Video encontrado correctamente', `${info.title}\n${info.author || 'Desconocido'} Â· ${info.duration || 'N/A'}`, 'Video encontrado Â· Preparando MP4â€¦', true, {
         force: true,
         next: { id: 'api', header: 'Preparando MP4', body: 'Solicitando archivo al servidor.' },
       });
       const pub = info.published ? `\n\`Publicado:\` ${info.published}` : '';
-      const caption = `${personality.emoji('🍙')} Título: *${info.title}*\n\`Canal:\` ${info.author || 'Desconocido'}\n\`Duración:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
+      const caption = `${personality.emoji('ðŸ™')} TÃ­tulo: *${info.title}*\n\`Canal:\` ${info.author || 'Desconocido'}\n\`DuraciÃ³n:\` ${info.duration || 'N/A'}\n\`Vistas:\` ${info.views || 'N/A'}${pub}\n\`Enlace:\` ${info.url}`;
       const { buffer, filename, quality } = await yt.download(info.url, async event => {
         if (event.type === 'request') {
-          await progress.update('api', 'Preparando MP4', `Solicitando ${event.quality} al servidor.`, 'Preparando MP4…');
+          await progress.update('api', 'Preparando MP4', `Solicitando ${event.quality} al servidor.`, 'Preparando MP4â€¦');
         } else if (event.type === 'ready') {
-          await progress.update('api', 'MP4 disponible', `Calidad: ${event.quality}.`, 'Iniciando descarga…', true, {
+          await progress.update('api', 'MP4 disponible', `Calidad: ${event.quality}.`, 'Iniciando descargaâ€¦', true, {
             next: { id: 'download', header: 'Descargando archivo', body: 'Esperando datos del servidor.' },
           });
         } else if (event.type === 'progress') {
           const amount = event.total ? `${mb(event.received)} de ${mb(event.total)}` : `${mb(event.received)} recibidos`;
           const percent = event.total ? Math.min(99, Math.floor(event.received / event.total * 100)) : null;
-          const title = percent === null ? `Descargando · ${mb(event.received)}` : `Descargando video · ${percent}%`;
-          await progress.update('download', 'Descargando archivo', `${amount}${event.speed ? ` · ${mb(event.speed)}/s` : ''}`, title);
+          const title = percent === null ? `Descargando Â· ${mb(event.received)}` : `Descargando video Â· ${percent}%`;
+          await progress.update('download', 'Descargando archivo', `${amount}${event.speed ? ` Â· ${mb(event.speed)}/s` : ''}`, title);
         } else if (event.type === 'done') {
-          await progress.update('download', 'Descarga completada', `${mb(event.received)} · 100%`, 'Enviando video a WhatsApp…', true, {
+          await progress.update('download', 'Descarga completada', `${mb(event.received)} Â· 100%`, 'Enviando video a WhatsAppâ€¦', true, {
             next: { id: 'send', header: 'Enviando video', body: 'MP4 listo para enviar.' },
           });
         }
       });
-      await progress.update('send', 'Enviando video', `MP4 · ${quality} · ${mb(buffer.length)}`, 'Enviando video a WhatsApp…');
+      await progress.update('send', 'Enviando video', `MP4 Â· ${quality} Â· ${mb(buffer.length)}`, 'Enviando video a WhatsAppâ€¦');
       await m.reply({ video: buffer, mimetype: 'video/mp4', fileName: filename, caption: `${caption}\n\n\`Descargado en ${quality}\`` });
       await progress.update('send', 'Video enviado', `Proceso finalizado en ${((Date.now() - started) / 1000).toFixed(1)} s.`, 'Video enviado correctamente', false);
-      await m.react('✅');
+      await m.react('âœ…');
     } catch (err) {
       await progress.update('error', 'Error durante el proceso', err.message, 'No se pudo completar la descarga', false);
-      await m.react('❌');
+      await m.react('âŒ');
       await m.reply(`> Error: ${err.message}`);
     }
   },
@@ -201,7 +201,7 @@ class YtVideo {
 
   async search(query) {
     const res = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=es`, { headers: this.#hdr, signal: AbortSignal.timeout(30000) });
-    if (!res.ok) throw new Error(`YouTube respondió ${res.status}`);
+    if (!res.ok) throw new Error(`YouTube respondiÃ³ ${res.status}`);
     const sections = this.#json(await res.text(), 'ytInitialData =')?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
     for (const sec of sections) {
       const v = sec?.itemSectionRenderer?.contents?.find(i => i.videoRenderer?.videoId)?.videoRenderer;
@@ -209,7 +209,7 @@ class YtVideo {
       return {
         id: v.videoId,
         url: `https://www.youtube.com/watch?v=${v.videoId}`,
-        title: v.title?.runs?.map(r => r.text).join('') || 'Sin título',
+        title: v.title?.runs?.map(r => r.text).join('') || 'Sin tÃ­tulo',
         author: v.ownerText?.runs?.[0]?.text || 'Desconocido',
         duration: v.lengthText?.simpleText || 'En vivo',
         views: this.#views(v.shortViewCountText?.simpleText || v.viewCountText?.simpleText),
@@ -249,7 +249,7 @@ class YtVideo {
     if (!info.title) {
       const o = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`, { signal: AbortSignal.timeout(15000) })
         .then(r => (r.ok ? r.json() : {})).catch(() => ({}));
-      info.title = o.title || 'Sin título';
+      info.title = o.title || 'Sin tÃ­tulo';
       info.author = info.author || o.author_name || 'Desconocido';
     }
     return info;
@@ -259,7 +259,7 @@ class YtVideo {
     const q = this.#qualities[Math.floor(Math.random() * this.#qualities.length)];
     await onProgress({ type: 'request', quality: `${q}p` });
     const res = await api('/ytv', { url: videoUrl, quality: q }, { timeout: 180000 });
-    if (!res.ok) throw new Error(`API de video respondió ${res.status}`);
+    if (!res.ok) throw new Error(`API de video respondiÃ³ ${res.status}`);
     const data = await res.json();
     if (!data?.url) throw new Error(data?.error || 'No se pudo obtener el video.');
     const quality = data.calidad || `${q}p`;
@@ -282,8 +282,8 @@ class YtVideo {
         lastBytes = received;
       }
     }
-    if (!received) throw new Error('El MP4 recibido está vacío.');
-    if (total && received !== total) throw new Error('El MP4 recibido está incompleto.');
+    if (!received) throw new Error('El MP4 recibido estÃ¡ vacÃ­o.');
+    if (total && received !== total) throw new Error('El MP4 recibido estÃ¡ incompleto.');
     await onProgress({ type: 'done', received, total });
     return { buffer: Buffer.concat(chunks, received), filename: data.archivo || 'video.mp4', quality };
   }
