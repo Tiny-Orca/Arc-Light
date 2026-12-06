@@ -1,13 +1,19 @@
+const fmt = ms => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+};
+
 export default {
-  name: 'text2img',
-  aliases: ['txt2img', 'imgia', 'imagine'],
+  name: 'imgia',
+  aliases: ['imagine'],
   description: 'Genera imágenes con IA a partir de texto.',
   async execute(m, { personality, text, prefix }) {
     const prompt = (text || '').trim();
     if (!prompt) {
-      return m.reply(`> ${personality.emoji('🌳')} Ingresa una descripción para generar la imagen.\nEjemplo: *${prefix}text2img* un gato espacial`);
+      return m.reply(`> ${personality.emoji('🌳')} Ingresa una descripción para generar la imagen.\nEjemplo: *${prefix}imgia* un gato espacial`);
     }
     await m.react('🕓');
+    const start = performance.now();
     try {
       const res = await fetch(`https://stillgrove.onrender.com/txt2img?text=${encodeURIComponent(prompt)}`, {
         signal: AbortSignal.timeout(60000),
@@ -17,9 +23,10 @@ export default {
       if (!data?.buffer) throw new Error('No se recibió ninguna imagen.');
       const image = Buffer.from(data.buffer, 'base64');
       if (!image.length) throw new Error('La imagen recibida está vacía.');
+      const ms = Math.round(performance.now() - start);
       await m.reply({
         image,
-        caption: `${personality.emoji('🍙')} *Prompt:* ${prompt}`,
+        caption: `Generada en ${ms}ms (${fmt(ms)})`,
       });
       await m.react('✅');
     } catch (err) {
