@@ -3,6 +3,8 @@ import { personalityImage } from '../../libreria/personalidades.js';
 
 const AUDIO_WELCOME = 'https://u.pone.rs/cznldzjp.mp3';
 const AUDIO_BYE = 'https://u.pone.rs/yehaores.mp3';
+const BATCH_MS = 2500;
+const pending = new Map();
 
 const toOpus = buf => new Promise((resolve, reject) => {
   const ff = spawn('ffmpeg', [
@@ -32,16 +34,50 @@ const getOpusAudio = async url => {
   }
 };
 
-const getAvatar = async (sock, jid, menuImg) => {
-  try {
-    const pp = await sock.profilePictureUrl(jid, 'image');
-    if (pp) return { url: pp };
-  } catch {}
+const getAvatar = async (sock, jids, menuImg) => {
+  for (const jid of jids) {
+    try {
+      const pp = await sock.profilePictureUrl(jid, 'image');
+      if (pp) return { url: pp };
+    } catch {}
+  }
   try {
     const img = await personalityImage(menuImg);
     if (img) return img;
   } catch {}
   return { url: globalThis.img };
+};
+
+const flushBatch = async key => {
+  const batch = pending.get(key);
+  if (!batch) return;
+  pending.delete(key);
+
+  const { bot, id, action, personality, jids } = batch;
+  const sock = bot.sock;
+  if (!sock || !jids.length) return;
+
+  const meta = await sock.groupMetadata(id).catch(() => null);
+  const groupName = meta?.subject || 'este grupo';
+  const members = meta?.participants?.length || 0;
+  const tags = jids.map(j => `@${j.split(':')[0].split('@')[0]}`).join(', ');
+  const plural = jids.length > 1;
+
+  const caption = action === 'add'
+    ? (plural
+      ? `¡Hola ${tags}! Bienvenidos a *${groupName}*, qué bueno tenerlos por aquí. Ya somos ${members} miembros.`
+      : `¡Hola ${tags}! Bienvenido/a a *${groupName}*, qué bueno tenerte por aquí. Ya somos ${members} miembros.`)
+    : (plural
+      ? `¡Hasta luego ${tags}! Gracias por haber sido parte de *${groupName}*, ahora quedamos ${members} miembros.`
+      : `¡Hasta luego ${tags}! Gracias por haber sido parte de *${groupName}*, ahora quedamos ${members} miembros.`);
+
+  const image = await getAvatar(sock, jids, personality.menu?.image);
+  await bot.send(id, { image, caption, mentions: jids }).catch(() => {});
+
+  try {
+    const { audio, mimetype } = await getOpusAudio(action === 'add' ? AUDIO_WELCOME : AUDIO_BYE);
+    await bot.send(id, { audio, mimetype, ptt: true });
+  } catch {}
 };
 
 export default {
@@ -52,27 +88,29 @@ export default {
     if (action === 'add' && !group.welcome) return;
     if (action === 'remove' && !group.bye) return;
 
-    const sock = bot.sock;
-    if (!sock) return;
-    const meta = await sock.groupMetadata(id).catch(() => null);
-    const groupName = meta?.subject || 'este grupo';
-    const members = meta?.participants?.length || 0;
+    const jids = participants
+      .map(e => (typeof e === 'string' ? e : (e?.id || e?.phoneNumber || e?.jid)))
+      .filter(Boolean);
+    if (!jids.length) return;
 
-    for (const entry of participants) {
-      const jid = typeof entry === 'string' ? entry : (entry?.id || entry?.phoneNumber || entry?.jid);
-      if (!jid) continue;
-      const num = jid.split(':')[0].split('@')[0];
-      const image = await getAvatar(sock, jid, personality.menu?.image);
-      const caption = action === 'add'
-        ? `${personality.emoji('🍙')} *¡Bienvenido/a a ${groupName}!*\n\n> • *Usuario:* @${num}\n> • *Miembros:* ${members}`
-        : `${personality.emoji('🍙')} *Hasta luego de ${groupName}*\n\n> • *Usuario:* @${num}\n> • *Miembros:* ${members}`;
-
-      await bot.send(id, { image, caption, mentions: [jid] }).catch(() => {});
-
-      try {
-        const { audio, mimetype } = await getOpusAudio(action === 'add' ? AUDIO_WELCOME : AUDIO_BYE);
-        await bot.send(id, { audio, mimetype, ptt: true });
-      } catch {}
+    const key = `${id}:${action}`;
+    const existing = pending.get(key);
+    if (existing) {
+      clearTimeout(existing.timer);
+      for (const j of jids) {
+        if (!existing.jids.includes(j)) existing.jids.push(j);
+      }
+      existing.timer = setTimeout(() => void flushBatch(key), BATCH_MS);
+    } else {
+      const entry = {
+        bot,
+        id,
+        action,
+        personality,
+        jids: [...new Set(jids)],
+        timer: setTimeout(() => void flushBatch(key), BATCH_MS),
+      };
+      pending.set(key, entry);
     }
   },
 };
