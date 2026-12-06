@@ -1,28 +1,3 @@
-const MEDIA_TYPES = new Set([
-  'imageMessage',
-  'videoMessage',
-  'audioMessage',
-  'stickerMessage',
-  'documentMessage',
-]);
-
-const EXT_MAP = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-  'video/mp4': 'mp4',
-  'audio/mpeg': 'mp3',
-  'audio/mp4': 'm4a',
-  'audio/ogg': 'ogg',
-  'application/pdf': 'pdf',
-};
-
-const extFromMime = (mime = '') => {
-  const clean = mime.split(';')[0].trim().toLowerCase();
-  return EXT_MAP[clean] || clean.split('/')[1] || 'bin';
-};
-
 export default {
   name: 'tourl',
   aliases: ['upload', 'url'],
@@ -70,4 +45,29 @@ export default {
       await m.reply(`> Error: ${err.message}`);
     }
   },
+};
+
+const MEDIA_TYPES = new Set([
+  'imageMessage',
+  'videoMessage',
+  'audioMessage',
+  'stickerMessage',
+  'documentMessage',
+]);
+
+const EXT_MAP = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'video/mp4': 'mp4',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/ogg': 'ogg',
+  'application/pdf': 'pdf',
+};
+
+const extFromMime = (mime = '') => {
+  const clean = mime.split(';')[0].trim().toLowerCase();
+  return EXT_MAP[clean] || clean.split('/')[1] || 'bin';
 };
