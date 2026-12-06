@@ -1,4 +1,8 @@
 import { spawn } from 'child_process';
+import crypto from 'crypto';
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
 import { personalityImage } from '../../libreria/personalidades.js';
 
 const WELCOME_AUDIOS = [
@@ -14,24 +18,35 @@ const BYE_AUDIOS = [
 const BATCH_MS = 2500;
 const pending = new Map();
 
-const toOpus = (buf, maxSec) => new Promise((resolve, reject) => {
-  const args = [
-    '-i', 'pipe:0',
-    ...(maxSec ? ['-t', String(maxSec)] : []),
-    '-vn',
-    '-c:a', 'libopus',
-    '-b:a', '64k',
-    '-vbr', 'on',
-    '-f', 'ogg',
-    'pipe:1',
-  ];
-  const ff = spawn('ffmpeg', args);
-  const out = [];
-  ff.stdout.on('data', chunk => out.push(chunk));
-  ff.on('error', reject);
-  ff.on('close', code => (code === 0 && out.length ? resolve(Buffer.concat(out)) : reject(new Error(`ffmpeg ${code}`))));
-  ff.stdin.end(buf);
-});
+const toOpus = async (buf, maxSec, ext) => {
+  const id = crypto.randomUUID();
+  const inFile = path.join(os.tmpdir(), `${id}.${ext}`);
+  const outFile = path.join(os.tmpdir(), `${id}.ogg`);
+  await fs.writeFile(inFile, buf);
+  try {
+    await new Promise((resolve, reject) => {
+      const args = [
+        '-y',
+        '-i', inFile,
+        ...(maxSec ? ['-t', String(maxSec)] : []),
+        '-vn',
+        '-c:a', 'libopus',
+        '-b:a', '64k',
+        '-ar', '48000',
+        '-ac', '1',
+        '-f', 'ogg',
+        outFile,
+      ];
+      const ff = spawn('ffmpeg', args);
+      ff.on('error', reject);
+      ff.on('close', code => (code === 0 ? resolve() : reject(new Error(`ffmpeg ${code}`))));
+    });
+    return await fs.readFile(outFile);
+  } finally {
+    await fs.rm(inFile, { force: true }).catch(() => {});
+    await fs.rm(outFile, { force: true }).catch(() => {});
+  }
+};
 
 const getOpusAudio = async ({ url, ogg, maxSec }) => {
   const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
@@ -39,8 +54,9 @@ const getOpusAudio = async ({ url, ogg, maxSec }) => {
   const raw = Buffer.from(await res.arrayBuffer());
   if (ogg && !maxSec) return { audio: raw, mimetype: 'audio/ogg; codecs=opus' };
   try {
-    return { audio: await toOpus(raw, maxSec), mimetype: 'audio/ogg; codecs=opus' };
-  } catch {
+    return { audio: await toOpus(raw, maxSec, ogg ? 'ogg' : 'mp3'), mimetype: 'audio/ogg; codecs=opus' };
+  } catch (err) {
+    console.warn('[welcome] ffmpeg fallback:', err.message);
     return { audio: raw, mimetype: ogg ? 'audio/ogg; codecs=opus' : 'audio/mpeg' };
   }
 };
@@ -97,13 +113,22 @@ const flushBatch = async key => {
   ].filter(Boolean).join('\n');
 
   const image = await getAvatar(sock, jids, personality.menu?.image);
-  await bot.send(id, { image, caption, mentions: jids }).catch(() => {});
+  await bot.send(id, { image, caption, mentions: jids }).catch(err => {
+    console.warn('[welcome] Error enviando imagen:', err.message);
+  });
 
+  const item = pick(action === 'add' ? WELCOME_AUDIOS : BYE_AUDIOS);
   try {
-    const item = pick(action === 'add' ? WELCOME_AUDIOS : BYE_AUDIOS);
     const { audio, mimetype } = await getOpusAudio(item);
     await bot.send(id, { audio, mimetype, ptt: true });
-  } catch {}
+  } catch (err) {
+    console.warn('[welcome] Error enviando audio:', err.message);
+    await bot.send(id, {
+      audio: { url: item.url },
+      mimetype: item.ogg ? 'audio/ogg; codecs=opus' : 'audio/mpeg',
+      ptt: true,
+    }).catch(() => {});
+  }
 };
 
 export default {
