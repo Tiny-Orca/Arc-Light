@@ -4,18 +4,24 @@ export default {
   description: 'Elimina el bot primario del grupo para restaurar la respuesta de todos los bots.',
   group: true,
   admin: true,
-  async execute(m, { db }) {
+  async execute(m, { db, personality }) {
+    const e1 = personality.emoji('🍙');
+    const e2 = personality.emoji('🌳');
+    const e3 = personality.emoji('🍁');
+
     if (!m.isOwner && !(await m.checkGroupAdmin())) {
-      return m.reply('❀ Esta acción está reservada únicamente para los administradores del grupo.');
+      return m.reply(`> ${e2} Esta acción está reservada únicamente para los administradores del grupo.`);
     }
 
     const group = db.getGroup(m.chat);
     if (!group.primaryBot) {
-      return m.reply('❀ Actualmente este grupo no cuenta con ningún bot primario asignado.');
+      return m.reply(`> ${e2} Actualmente este grupo no cuenta con ningún bot primario asignado.`);
     }
 
     db.updateGroup(m.chat, { primaryBot: null });
     await m.react('✅');
-    return m.reply('❀ Se ha eliminado el bot primario de este grupo. A partir de ahora todos los bots activos volverán a responder con normalidad.');
+    const text = `${e1} Se ha eliminado el bot primario de este grupo ${e3}
+> ${e2} A partir de ahora todos los bots activos volverán a responder con normalidad.`;
+    return m.reply(text);
   },
 };

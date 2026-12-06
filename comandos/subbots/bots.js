@@ -2,7 +2,11 @@ export default {
   name: 'bots',
   aliases: ['sockets', 'listbots'],
   description: 'Muestra los bots (Principal y Sub-Bots) activos.',
-  async execute(m, { args, db, subbots, utils }) {
+  async execute(m, { args, db, subbots, personality, utils }) {
+    const e1 = personality.emoji('🍙');
+    const e2 = personality.emoji('🌳');
+    const e3 = personality.emoji('🍁');
+
     const showAll = args[0]?.toLowerCase() === 'all';
     const group = m.isGroup ? db.getGroup(m.chat) : null;
     const primaryBot = group?.primaryBot || null;
@@ -23,7 +27,7 @@ export default {
         b.selfMode ? 'Privado' : '',
       ].filter(Boolean).join(' · ');
       const extra = tags ? ` [${tags}]` : '';
-      lines.push(`> • *${role}*${extra} › @${b.number} (${utils.formatUptime(b.uptimeMs)})`);
+      lines.push(`> • *${role}*${extra} › @${b.number} \`(${utils.formatUptime(b.uptimeMs)})\``);
     }
 
     const title = showAll || !m.isGroup
@@ -31,8 +35,8 @@ export default {
       : `*Bots presentes en este grupo (${lines.length}):*`;
     const body = lines.length ? lines.join('\n') : '> • No se encontraron bots activos en esta vista.';
 
-    const text = `❀ *Sockets Activos (${allBots.length})*
-> • *Principal:* ${mainCount} | *Sub-Bots:* ${subCount}/${subbots?.maxSubbots ?? 50}
+    const text = `${e1} *Sockets Activos (${allBots.length})* ${e3}
+> ${e2} *Principal:* \`${mainCount}\` | *Sub-Bots:* \`${subCount}/${subbots?.maxSubbots ?? 50}\`
 
 ${title}
 ${body}`;

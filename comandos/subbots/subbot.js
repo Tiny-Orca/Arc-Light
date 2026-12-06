@@ -6,9 +6,13 @@ export default {
   name: 'subbot',
   aliases: ['serbot', 'jadibot', 'code'],
   description: 'Vincula tu número como Sub-Bot mediante código de emparejamiento.',
-  async execute(m, { args, bot, subbots, prefix }) {
+  async execute(m, { args, bot, subbots, personality, prefix }) {
+    const e1 = personality.emoji('🍙');
+    const e2 = personality.emoji('🌳');
+    const e3 = personality.emoji('🍁');
+
     if (!subbots) {
-      return m.reply('❀ El gestor de Sub-Bots no se encuentra disponible en este momento.');
+      return m.reply(`> ${e2} El gestor de Sub-Bots no se encuentra disponible en este momento.`);
     }
 
     const action = (args[0] || '').toLowerCase();
@@ -25,16 +29,16 @@ export default {
       }
 
       if (!num) {
-        return m.reply(`❀ No fue posible verificar su número. Ejecute *${prefix}subbot stop* directamente desde su propio Sub-Bot.`);
+        return m.reply(`> ${e2} No fue posible verificar su número. Ejecute *${prefix}subbot stop* directamente desde su propio Sub-Bot.`);
       }
 
       const stopped = await subbots.stop(num, { deleteSession: true });
       if (!stopped) {
-        return m.reply(`❀ No se encontró ninguna sesión activa asociada a \`+${num}\`.`);
+        return m.reply(`> ${e2} No se encontró ninguna sesión activa asociada a \`+${num}\`.`);
       }
 
       await m.react('✅');
-      return m.reply(`❀ La sesión de Sub-Bot \`+${num}\` ha sido *desconectada y eliminada* correctamente.`);
+      return m.reply(`${e1} La sesión de Sub-Bot \`+${num}\` ha sido *desconectada y eliminada* correctamente ${e3}`);
     }
 
     const phoneArg = action === 'create' || action === 'crear' ? args[1] : args[0];
@@ -45,24 +49,24 @@ export default {
       : (senderNum || (argNum.length >= 8 && argNum.length <= 15 ? argNum : ''));
 
     if (!num) {
-      const text = `❀ No fue posible detectar su número automáticamente. Por favor, indíquelo con código de país:
+      const text = `> ${e2} No fue posible detectar su número automáticamente. Por favor, indíquelo con código de país:
 > • *Ejemplo:* ${prefix}code 504xxxxxxx`;
       return m.reply(text);
     }
 
     if (subbots.has(num)) {
-      return m.reply(`❀ Ya existe una sesión de Sub-Bot activa para \`+${num}\`. Utilice *${prefix}subbot stop* si desea cerrarla.`);
+      return m.reply(`> ${e2} Ya existe una sesión de Sub-Bot activa para \`+${num}\`. Utilice *${prefix}subbot stop* si desea cerrarla.`);
     }
 
     if (!m.isOwner) {
       const wait = (cooldowns.get(m.sender) || 0) + COOLDOWN_MS - Date.now();
       if (wait > 0) {
-        return m.reply(`❀ Por favor, aguarde *${Math.ceil(wait / 1000)} segundos* antes de solicitar un nuevo código.`);
+        return m.reply(`> ${e2} Por favor, aguarde *${Math.ceil(wait / 1000)} segundos* antes de solicitar un nuevo código.`);
       }
     }
 
     if (subbots.count >= subbots.maxSubbots) {
-      return m.reply(`❀ Se ha alcanzado la capacidad máxima de *${subbots.maxSubbots}* Sub-Bots activos en este servidor.`);
+      return m.reply(`> ${e2} Se ha alcanzado la capacidad máxima de *${subbots.maxSubbots}* Sub-Bots activos en este servidor.`);
     }
 
     cooldowns.set(m.sender, Date.now());
@@ -73,7 +77,7 @@ export default {
         onCode: async rawCode => {
           const clean = String(rawCode).replace(/[^a-zA-Z0-9]/g, '');
           const code = clean.match(/.{1,4}/g)?.join('-') || clean;
-          const text = `❀ *Vinculación de Sub-Bot*
+          const text = `${e1} *Vinculación de Sub-Bot* ${e3}
 > • *Número:* \`+${num}\`
 > • *Código:* \`${code}\`
 
@@ -92,18 +96,18 @@ export default {
         },
         onOpen: async () => {
           await m.react('✅');
-          const text = `❀ *Sub-Bot vinculado correctamente* (\`+${num}\`)
-> • La sesión se encuentra activa y lista para operar.`;
+          const text = `${e1} *Sub-Bot vinculado correctamente* (\`+${num}\`) ${e3}
+> ${e2} La sesión se encuentra activa y lista para operar.`;
           await m.reply(text);
         },
         onError: async err => {
           await m.react('❌');
-          await m.reply(`❀ No fue posible completar la vinculación de \`+${num}\`: _${err.message}_`);
+          await m.reply(`> ${e2} No fue posible completar la vinculación de \`+${num}\`: _${err.message}_`);
         },
       });
     } catch (err) {
       await m.react('❌');
-      await m.reply(`❀ Se produjo un error durante la solicitud: _${err.message}_`);
+      await m.reply(`> ${e2} Se produjo un error durante la solicitud: _${err.message}_`);
     }
   },
 };

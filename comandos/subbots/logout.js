@@ -2,9 +2,13 @@ export default {
   name: 'logout',
   aliases: ['delbot', 'stopbot'],
   description: 'Desconecta y elimina una sesión de Sub-Bot.',
-  async execute(m, { args, bot, subbots }) {
+  async execute(m, { args, bot, subbots, personality }) {
+    const e1 = personality.emoji('🍙');
+    const e2 = personality.emoji('🌳');
+    const e3 = personality.emoji('🍁');
+
     if (!subbots) {
-      return m.reply('❀ El gestor de Sub-Bots no se encuentra disponible en este momento.');
+      return m.reply(`> ${e2} El gestor de Sub-Bots no se encuentra disponible en este momento.`);
     }
 
     let num = '';
@@ -18,15 +22,15 @@ export default {
     }
 
     if (!num) {
-      return m.reply('❀ No fue posible verificar su número. Por favor, ejecute este comando directamente desde su propio Sub-Bot.');
+      return m.reply(`> ${e2} No fue posible verificar su número. Por favor, ejecute este comando directamente desde su propio Sub-Bot.`);
     }
 
     const stopped = await subbots.stop(num, { deleteSession: true });
     if (!stopped) {
-      return m.reply(`❀ No se encontró ninguna sesión de Sub-Bot activa asociada a \`+${num}\`.`);
+      return m.reply(`> ${e2} No se encontró ninguna sesión de Sub-Bot activa asociada a \`+${num}\`.`);
     }
 
     await m.react('✅');
-    return m.reply(`❀ La sesión de Sub-Bot \`+${num}\` ha sido *desconectada y eliminada* correctamente.`);
+    return m.reply(`${e1} La sesión de Sub-Bot \`+${num}\` ha sido *desconectada y eliminada* correctamente ${e3}`);
   },
 };
