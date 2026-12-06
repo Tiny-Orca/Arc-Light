@@ -17,7 +17,7 @@ export class MessageSerializer {
     this.#cacheTtlMs = opts.cacheTtlMs ?? 60_000;
   }
 
-  #unwrapMessage(message) {
+  /* #unwrapMessage(message) {
     if (!message) return null;
     const wrappers = [
       'ephemeralMessage',
@@ -34,6 +34,16 @@ export class MessageSerializer {
       if (!wrapper) break;
       content = content[wrapper].message;
     }
+    return content;
+  } */
+
+  #unwrapMessage(message) {
+    if (!message) return null;
+    let content = message;
+    if (content.ephemeralMessage) content = content.ephemeralMessage.message;
+    if (content.viewOnceMessage) content = content.viewOnceMessage.message;
+    if (content.viewOnceMessageV2) content = content.viewOnceMessageV2.message;
+    if (content.documentWithCaptionMessage) content = content.documentWithCaptionMessage.message;
     return content;
   }
 
