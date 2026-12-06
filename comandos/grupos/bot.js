@@ -1,13 +1,9 @@
 export default {
   name: 'bot',
   aliases: ['botoff', 'boton', 'banchat'],
-  description: 'Enciende o apaga el bot en el grupo (admins o el mismo Sub-Bot).',
+  description: 'Activa o desactiva el funcionamiento del bot en el grupo.',
   group: true,
-  async execute(m, { args, bot, db, subbots, personality, prefix }) {
-    const e1 = personality.emoji('🍙');
-    const e2 = personality.emoji('🌳');
-    const e3 = personality.emoji('🍁');
-
+  async execute(m, { args, bot, db, subbots, prefix }) {
     const invoked = m.body.slice(prefix.length).trim().split(/\s+/)[0].toLowerCase();
     let opt = (args[0] || '').toLowerCase();
     if (invoked === 'botoff') opt = 'off';
@@ -18,7 +14,7 @@ export default {
 
     if (!isGroupAdmin && !isSelfSubbot) {
       if (subbots?.has(m.senderNumber)) return;
-      return m.reply(`> ${e2} Necesitas ser administrador o el mismo Sub-Bot para usar este comando.`);
+      return m.reply('❀ Esta acción está restringida a los administradores del grupo o al propio Sub-Bot.');
     }
 
     const group = db.getGroup(m.chat);
@@ -34,9 +30,7 @@ export default {
       }
       await m.react('✅');
       const scope = isGroupAdmin ? 'el bot' : 'este Sub-Bot';
-      const text = `${e1} *Bot apagado en este grupo* ${e3}
-> ${e2} _Se desactivó ${scope}. Usa *${prefix}bot on* para volver a activarlo._`;
-      return m.reply(text);
+      return m.reply(`❀ Se ha *desactivado* ${scope} en este grupo. Utilice *${prefix}bot on* cuando desee reactivarlo.`);
     }
 
     if (opt === 'on') {
@@ -45,22 +39,20 @@ export default {
         db.updateGroup(m.chat, { botDisabled: false, subbotDisabled: false, disabledBots: nextList });
       } else {
         if (group.botDisabled) {
-          return m.reply(`> ${e2} Un administrador apagó el bot en este grupo. Solo un admin puede volver a encenderlo.`);
+          return m.reply('❀ El bot fue desactivado por un administrador del grupo. Únicamente un administrador puede volver a activarlo.');
         }
         const nextList = disabledList.filter(n => n !== botNum);
         db.updateGroup(m.chat, { disabledBots: nextList });
       }
       await m.react('✅');
-      const text = `${e1} *Bot encendido en este grupo* ${e3}
-> ${e2} _Listo para responder comandos nuevamente._`;
-      return m.reply(text);
+      return m.reply('❀ El bot ha sido *activado* nuevamente y ya se encuentra disponible en este grupo.');
     }
 
     const isOff = group.botDisabled || (botNum && disabledList.includes(botNum));
-    const text = `${e1} *Estado del Bot en el Grupo* ${e3}
-> ${e2} *Estado:* \`${isOff ? 'Apagado' : 'Encendido'}\`
-> • *${prefix}bot off* — _Apagar en este grupo_
-> • *${prefix}bot on* — _Encender en este grupo_`;
+    const text = `❀ *Estado del Servicio en el Grupo*
+> • *Estado actual:* ${isOff ? 'Desactivado' : 'Activo'}
+> • *Desactivar:* ${prefix}bot off
+> • *Activar:* ${prefix}bot on`;
     return m.reply(text);
   },
 };
