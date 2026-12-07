@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { stripVTControlCharacters } from 'node:util';
+import { stripVTControlCharacters } from 'util';
 
 const border = chalk.hex('#7C3AED');
 const label = chalk.hex('#C4B5FD').bold;
@@ -46,9 +46,9 @@ export function logCommand(m, { bot, prefix, invoked, command, durationMs = 0, e
   try {
     const botName = clean(bot?.sock?.user?.name || bot?.sock?.user?.verifiedName || globalThis.botName || 'ArcLight');
     const botNum = bot?.number ? `+${clean(bot.number)}` : 'Desconocido';
-    const botRole = bot?.isSubbot ? accent('[Sub-Bot]') : chalk.green('[Principal]');
+    const botRole = bot?.isSubbot ? accent('[ Sub-Bot ]') : chalk.green('[ Principal ]');
     const sender = clean(m.senderNumber ? `+${m.senderNumber}` : m.sender);
-    const role = m.isOwner ? chalk.yellow('[Owner]') : m.isAdmin ? accent('[Admin]') : '';
+    const role = m.isOwner ? chalk.yellow('[ Owner ]') : m.isAdmin ? accent('[ Admin ]') : '';
     const chat = clean(m.isGroup ? m.groupMetadata?.subject || m.chat : m.pushName || sender);
     const cmd = clean(`${prefix || ''}${invoked || command}`);
     const alias = invoked && command && invoked !== command ? muted(` → ${clean(command)}`) : '';
@@ -61,11 +61,11 @@ export function logCommand(m, { bot, prefix, invoked, command, durationMs = 0, e
     const line = '─'.repeat(width - 1);
 
     const lines = [
-      border('╭── ') + accent.bold('ARCLIGHT') + border(` ${'─'.repeat(width - 14)}`),
+      border('╭── ') + accent.bold('ARCLIGHT') + border(` ${'─'.repeat(width - 9)}`),
       row('CMD', `${chalk.bold(cmd)}${alias}  ${status}`),
       row('BOT', `${botName} ${muted(botNum)} ${botRole}`),
       row('USER', `${sender} ${muted(clean(m.pushName || ''))} ${role}`),
-      row('CHAT', `${chat} ${accent(m.isGroup ? '[Grupo]' : '[Privado]')}`),
+      row('CHAT', `${chat} ${accent(m.isGroup ? '[ Grupo ]' : '[ Privado ]')}`),
       row('TIME', time),
       row('TYPE', `${type} ${muted(`· ${size}`)}`),
     ];
