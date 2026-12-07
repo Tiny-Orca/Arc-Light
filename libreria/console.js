@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import wrapAnsi from 'wrap-ansi';
 import { stripVTControlCharacters } from 'util';
 
 const border = chalk.hex('#7C3AED');
@@ -32,7 +33,7 @@ function formatBytes(bytes) {
 
 function formatBody(body, mentions = []) {
   const text = clean(body);
-  const ids = mentions.map(jid => String(jid).split('@')[0].split(':')[0]);
+  const ids = (mentions || []).map(jid => String(jid).split('@')[0].split(':')[0]);
   const format = (str, depth = 3) => str.replace(/```([\s\S]+?)```|`([^`\n]+)`|([*_~])(.+?)\3|https?:\/\/[^\s<>()]+|@\d+/g, (match, block, code, mark, content) => {
     if (block != null || code != null) return chalk.bgHex('#1E293B')(block ?? code);
     if (mark) return ({ '*': chalk.bold, _: chalk.italic, '~': chalk.strikethrough })[mark](depth ? format(content, depth - 1) : content);
@@ -50,18 +51,20 @@ export function logCommand(m, { bot, prefix, invoked, command, durationMs = 0, e
     const sender = clean(m.senderNumber ? `+${m.senderNumber}` : m.sender);
     const role = m.isOwner ? chalk.yellow('[ Owner ]') : m.isAdmin ? accent('[ Admin ]') : '';
     const chat = clean(m.isGroup ? m.groupMetadata?.subject || m.chat : m.pushName || sender);
-    const cmd = clean(`${prefix || ''}${invoked || command}`);
+    const cmd = clean(`${prefix || ''}${invoked || command || ''}`);
     const alias = invoked && command && invoked !== command ? muted(` → ${clean(command)}`) : '';
     const status = error ? chalk.red(`✕ ${durationMs}ms`) : chalk.green(`✓ ${durationMs}ms`);
     const time = new Date(number(m.raw?.messageTimestamp) * 1000 || Date.now()).toLocaleString('es-ES', { hour12: false });
     const type = m.type === 'audioMessage' ? m.msg?.ptt ? 'Nota de voz (PTT)' : 'Audio' : types[m.type] || m.type?.replace(/Message$/, '') || 'Desconocido';
     const size = formatBytes(number(m.msg?.fileLength) || Buffer.byteLength(String(m.msg?.vcard || m.body || '')));
-    const row = (key, text) => `${BAR} ${label(key.padEnd(5))} ${value(text)}`;
-    const width = Math.min(60, Math.max(24, (process.stdout.columns || 60) - 1));
+    const width = Math.min(32, Math.max(14, (process.stdout.columns || Number(process.env.COLUMNS) || 33) - 1));
     const line = '─'.repeat(width - 1);
+    const wrap = (text, key = '') => wrapAnsi(value(text), width - (key ? 8 : 2), { hard: true, trim: false })
+      .split('\n').map((part, i) => `${BAR} ${key ? i ? '      ' : `${label(key.padEnd(5))} ` : ''}${part}`).join('\n');
+    const row = (key, text) => wrap(text, key);
 
     const lines = [
-      border('╭── ') + accent.bold('ARCLIGHT') + border(` ${'─'.repeat(width - 9)}`),
+      border('╭── ') + accent.bold('ARCLIGHT') + border(` ${'─'.repeat(width - 13)}`),
       row('CMD', `${chalk.bold(cmd)}${alias}  ${status}`),
       row('BOT', `${botName} ${muted(botNum)} ${botRole}`),
       row('USER', `${sender} ${muted(clean(m.pushName || ''))} ${role}`),
@@ -70,7 +73,7 @@ export function logCommand(m, { bot, prefix, invoked, command, durationMs = 0, e
       row('TYPE', `${type} ${muted(`· ${size}`)}`),
     ];
 
-    if (m.body) lines.push(border(`├${line}`), ...formatBody(m.body, m.mentionedJid).map(text => `${BAR} ${value(text)}`));
+    if (m.body) lines.push(border(`├${line}`), ...formatBody(m.body, m.mentionedJid).map(text => wrap(text)));
     if (/document/i.test(m.type)) lines.push(row('FILE', clean(m.msg?.fileName || m.msg?.displayName || 'Documento')));
     if (/audio|video/i.test(m.type)) lines.push(row('DUR', `${number(m.msg?.seconds)}s`));
     if (error) lines.push(row('ERROR', chalk.red(clean(error.message || error))));
