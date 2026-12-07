@@ -6,6 +6,7 @@ import db from './libreria/db.js';
 import serializer from './libreria/utils2.js';
 import utils from './libreria/utils.js';
 import { resolvePersonality } from './libreria/personalidades.js';
+import { logCommand } from './libreria/console.js';
 
 export class CommandHandler {
   #commands = new Map();
@@ -166,13 +167,17 @@ export class CommandHandler {
       return;
     }
 
+    const antiPrivateOn = !isGroupChat && Boolean(db.getBotSettings()?.antiprivado);
     let alreadyRead = false;
-    if (quick) {
+    if (quick && !antiPrivateOn) {
       alreadyRead = true;
       bot.sock?.readMessages([rawMsg.key]).catch(() => {});
     }
     const m = await serializer.serialize(bot, rawMsg);
     if (!m) return;
+    if (!m.isGroup && db.getBotSettings()?.antiprivado && !m.isOwner && !m.isSubbotOwner) {
+      return;
+    }
     const group = m.isGroup ? db.getGroup(m.chat) : null;
     for (const hook of this.#hooks) {
       const fn = hook.before || hook.execute;
@@ -202,18 +207,35 @@ export class CommandHandler {
     if (cmd.botAdmin && !m.isBotAdmin) return m.reply(`> ${marker} El bot necesita ser administrador.`);
     if (!m.isOwner && this.#checkCooldown(m.sender, cmd.name, cmd.cooldown ?? 0) > 0) return;
     db.recordCommand(m.sender);
-    await cmd.execute(m, {
-      bot,
-      args,
-      text: args.join(' '),
-      prefix,
-      command: cmd.name,
-      db,
-      utils,
-      handler: this,
-      personality,
-      subbots: bot.subbots || globalThis.subbots,
-    });
+    const startedAt = Date.now();
+    let execError = null;
+    try {
+      await cmd.execute(m, {
+        bot,
+        args,
+        text: args.join(' '),
+        prefix,
+        command: cmd.name,
+        db,
+        utils,
+        handler: this,
+        personality,
+        subbots: bot.subbots || globalThis.subbots,
+      });
+    } catch (err) {
+      execError = err;
+      throw err;
+    } finally {
+      logCommand(m, {
+        bot,
+        prefix,
+        invoked,
+        command: cmd.name,
+        args,
+        durationMs: Date.now() - startedAt,
+        error: execError,
+      });
+    }
   }
 
   async handleParticipants(bot, update) {
