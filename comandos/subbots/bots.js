@@ -29,7 +29,7 @@ export default {
         b.selfMode ? 'Privado' : '',
       ].filter(Boolean).join(' · ');
       const extra = tags ? ` [${tags}]` : '';
-      lines.push(`> • *${role}* › ${tag} \`\n(${utils.formatUptime(b.uptimeMs)})\``);
+      lines.push(`> • *${role}* › ${tag}\n> (${utils.formatUptime(b.uptimeMs)})`);
     }
 
     const title = showAll || !m.isGroup
