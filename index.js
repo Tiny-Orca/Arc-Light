@@ -14,6 +14,7 @@ import handler from './handler.js';
 import serializer from './libreria/utils2.js';
 import subbots from './libreria/subbots.js';
 import utils from './libreria/utils.js';
+import { attachBotCalls, detachBotCalls } from './libreria/calls.js';
 
 const SESSION_DIR = './Sessions/Owner';
 const MSG_LIMIT = 200;
@@ -22,6 +23,7 @@ const onlyDigits = (value) => String(value ?? '').replace(/\D/g, '');
 
 export class WhatsAppBot {
   #sock = null;
+  #calls = null;
   #config;
   #db;
   #handler;
@@ -141,6 +143,15 @@ export class WhatsAppBot {
         if (connection === 'open') {
           this.#retryCount = 0;
           console.log(`[${this.#config.botName}] Conectado ✔️`);
+          if (!this.#calls) {
+            try {
+              const calls = await attachBotCalls(sock);
+              if (sock === this.#sock) this.#calls = calls;
+              else detachBotCalls(calls);
+            } catch (err) {
+              console.error(`[Mooncore Calls] ${err.message}`);
+            }
+          }
           if (!this.#subbotsRestored) {
             this.#subbotsRestored = true;
             void subbots.restoreAll();
@@ -233,6 +244,8 @@ export class WhatsAppBot {
   }
 
   #destroySocket() {
+    void detachBotCalls(this.#calls);
+    this.#calls = null;
     const old = this.#sock;
     if (!old) return;
     this.#sock = null;
@@ -266,6 +279,7 @@ export class WhatsAppBot {
   }
 
   get sock() { return this.#sock; }
+  get calls() { return this.#calls; }
   get db() { return this.#db; }
   get subbots() { return subbots; }
   get isSubbot() { return false; }
