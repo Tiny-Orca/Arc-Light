@@ -13,6 +13,7 @@ import db from './libreria/db.js';
 import handler from './handler.js';
 import serializer from './libreria/utils2.js';
 import subbots from './libreria/subbots.js';
+import utils from './libreria/utils.js';
 
 const SESSION_DIR = './Sessions/Owner';
 const MSG_LIMIT = 200;
@@ -246,7 +247,10 @@ export class WhatsAppBot {
 
   async send(jid, content, options = {}) {
     if (!this.#sock) throw new Error('Socket no inicializado');
-    const res = await this.#sock.sendMessage(jid, content, options);
+    const res = await this.#sock.sendMessage(jid, content, {
+      messageId: utils.generateBotId(),
+      ...options,
+    });
     if (res?.message) this.#remember(res.key, res.message);
     this.#stats.messagesOut++;
     return res;

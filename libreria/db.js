@@ -150,6 +150,7 @@ export class DatabaseManager {
     const row = this.#stmts.getGroup.get(jid);
     const defaults = {
       antilink: false,
+      antibot: false,
       welcome: true,
       bye: true,
       banned: false,

@@ -1,4 +1,7 @@
+import crypto from 'crypto';
 import { downloadContentFromMessage } from 'bugleys';
+
+export const BOT_ID_PREFIX = 'ARCLIGHT';
 
 export class Utils {
   #urlPattern = /https?:\/\/[^\s/$.?#].[^\s]*/i;
@@ -35,6 +38,23 @@ export class Utils {
     return this.normalizeJid(jid).split('@')[0];
   }
 
+  mentionOf(target, participants = []) {
+    const raw = typeof target === 'object' && target !== null
+      ? (target.id || target.phoneNumber || target.lid || '')
+      : String(target || '');
+    const clean = this.normalizeJid(raw);
+    let part = typeof target === 'object' && target !== null ? target : null;
+    if (!part && clean && participants.length) {
+      const num = clean.split('@')[0];
+      part = participants.find(p =>
+        [p.id, p.phoneNumber, p.lid].filter(Boolean).some(v => this.normalizeJid(v).split('@')[0] === num)
+      ) || null;
+    }
+    const jid = this.normalizeJid(part?.id || clean);
+    const tag = jid ? `@${jid.split('@')[0]}` : '';
+    return { jid, tag, part };
+  }
+
   isUrl(text = '') {
     return this.#urlPattern.test(text);
   }
@@ -51,6 +71,14 @@ export class Utils {
     if (min) parts.push(`${min}m`);
     parts.push(`${sec}s`);
     return parts.join(' ');
+  }
+
+  generateBotId() {
+    return `${BOT_ID_PREFIX}${crypto.randomBytes(7).toString('hex').toUpperCase()}`;
+  }
+
+  isOwnBotId(id = '') {
+    return typeof id === 'string' && id.startsWith(BOT_ID_PREFIX);
   }
 
   async downloadMediaBuffer(mediaMessage, mediaType) {

@@ -224,7 +224,12 @@ export class CommandHandler {
     if (botNum && Array.isArray(group?.disabledBots) && group.disabledBots.includes(botNum)) return;
     if (bot.isSubbot && group?.subbotDisabled) return;
     if (group?.primaryBot && group.primaryBot !== botNum) return;
-    const evKey = `${update.id}:${update.action}:${(update.participants || []).join(',')}`;
+    const pIds = (update.participants || [])
+      .map(p => (typeof p === 'string' ? p : (p?.id || p?.phoneNumber || p?.lid || '')))
+      .filter(Boolean)
+      .sort()
+      .join(',');
+    const evKey = `${update.id}:${update.action}:${pIds}`;
     if (!this.#claimKey(this.#seenEvents, evKey, 10_000, 200)) return;
     const personality = resolvePersonality(group?.personality, 'welcome');
     for (const hook of this.#hooks) {

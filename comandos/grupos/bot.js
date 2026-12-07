@@ -18,7 +18,7 @@ export default {
 
     if (!isGroupAdmin && !isSelfSubbot) {
       if (subbots?.has(m.senderNumber)) return;
-      return m.reply(`> ${e2} Esta acción está restringida a los administradores del grupo o al propio Sub-Bot.`);
+      return m.reply(`> ${e2} Esta acción está restringida a administradores o al propio Sub-Bot.`);
     }
 
     const group = db.getGroup(m.chat);
@@ -35,7 +35,7 @@ export default {
       await m.react('✅');
       const scope = isGroupAdmin ? 'el bot' : 'este Sub-Bot';
       const text = `${e1} Se ha *desactivado* ${scope} en este grupo ${e3}
-> ${e2} Utilice *${prefix}bot on* cuando desee reactivarlo.`;
+> ${e2} Usa *${prefix}bot on* para reactivarlo.`;
       return m.reply(text);
     }
 
@@ -45,22 +45,21 @@ export default {
         db.updateGroup(m.chat, { botDisabled: false, subbotDisabled: false, disabledBots: nextList });
       } else {
         if (group.botDisabled) {
-          return m.reply(`> ${e2} El bot fue desactivado por un administrador del grupo. Únicamente un administrador puede volver a activarlo.`);
+          return m.reply(`> ${e2} Solo un administrador puede volver a activar el bot en este grupo.`);
         }
         const nextList = disabledList.filter(n => n !== botNum);
         db.updateGroup(m.chat, { disabledBots: nextList });
       }
       await m.react('✅');
-      const text = `${e1} El bot ha sido *activado* nuevamente ${e3}
-> ${e2} El servicio ya se encuentra disponible en este grupo.`;
+      const text = `${e1} Se ha *activado* el bot en este grupo ${e3}
+> ${e2} Servicio disponible nuevamente.`;
       return m.reply(text);
     }
 
     const isOff = group.botDisabled || (botNum && disabledList.includes(botNum));
-    const text = `${e1} *Estado del Servicio en el Grupo* ${e3}
-> ${e2} *Estado actual:* \`${isOff ? 'Desactivado' : 'Activo'}\`
-> • *Desactivar:* ${prefix}bot off
-> • *Activar:* ${prefix}bot on`;
+    const text = `${e1} *Estado del Bot* ${e3}
+> ${e2} *Estado:* \`${isOff ? 'Desactivado' : 'Activo'}\`
+> • *${prefix}bot on* / *${prefix}bot off*`;
     return m.reply(text);
   },
 };

@@ -10,6 +10,7 @@ export default {
     const showAll = args[0]?.toLowerCase() === 'all';
     const group = m.isGroup ? db.getGroup(m.chat) : null;
     const primaryBot = group?.primaryBot || null;
+    const participants = m.groupMetadata?.participants || [];
 
     const allBots = subbots?.getActiveBots(null, true) || [];
     const shownBots = subbots?.getActiveBots(m, showAll) || [];
@@ -20,20 +21,21 @@ export default {
     const lines = [];
 
     for (const b of shownBots) {
-      if (b.jid) mentions.push(b.jid);
+      const { jid, tag } = utils.mentionOf(b.jid || b.number, participants);
+      if (jid) mentions.push(jid);
       const role = b.isMain ? `Principal · ${globalThis.botName}` : 'Sub-Bot';
       const tags = [
         primaryBot === b.number ? 'Primario' : '',
         b.selfMode ? 'Privado' : '',
       ].filter(Boolean).join(' · ');
       const extra = tags ? ` [${tags}]` : '';
-      lines.push(`> • *${role}*${extra} › @${b.number} \`(${utils.formatUptime(b.uptimeMs)})\``);
+      lines.push(`> • *${role}*${extra} › ${tag} \`(${utils.formatUptime(b.uptimeMs)})\``);
     }
 
     const title = showAll || !m.isGroup
-      ? `*Sesiones registradas (${lines.length}):*`
-      : `*Bots presentes en este grupo (${lines.length}):*`;
-    const body = lines.length ? lines.join('\n') : '> • No se encontraron bots activos en esta vista.';
+      ? `*Sesiones activas (${lines.length}):*`
+      : `*Bots en este grupo (${lines.length}):*`;
+    const body = lines.length ? lines.join('\n') : '> • Ninguno.';
 
     const text = `${e1} *Sockets Activos (${allBots.length})* ${e3}
 > ${e2} *Principal:* \`${mainCount}\` | *Sub-Bots:* \`${subCount}/${subbots?.maxSubbots ?? 50}\`

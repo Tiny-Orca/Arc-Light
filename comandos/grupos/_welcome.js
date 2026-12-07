@@ -15,9 +15,24 @@ const BYE_AUDIOS = [
   { url: 'https://u.pone.rs/eaglcjxl.ogg', ogg: true, maxSec: 43 },
 ];
 
-const BATCH_MS = 2500;
+const BATCH_MS = 6000;
+const MAX_BATCH_WAIT_MS = 15000;
 const pending = new Map();
 const audioCache = new Map();
+
+const cleanNum = jid => String(jid || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+
+const isRemovedByAdmin = update => {
+  const authors = [update.author, update.authorPn].map(cleanNum).filter(Boolean);
+  if (!authors.length) return false;
+  const list = update.participants || [];
+  if (!list.length) return false;
+  const isSelfLeave = list.some(p => {
+    const ids = typeof p === 'string' ? [p] : [p?.id, p?.phoneNumber, p?.lid, p?.jid];
+    return ids.map(cleanNum).some(n => n && authors.includes(n));
+  });
+  return !isSelfLeave;
+};
 
 const toOpus = async (buf, maxSec, ext) => {
   const id = crypto.randomUUID();
@@ -140,9 +155,11 @@ const flushBatch = async key => {
 };
 
 export default {
-  async onParticipants(bot, update, { db, personality }) {
+  async onParticipants(bot, update, { db, utils, personality }) {
     const { id, participants = [], action } = update;
     if (action !== 'add' && action !== 'remove') return;
+    if (action === 'remove' && isRemovedByAdmin(update)) return;
+
     const group = db.getGroup(id);
     const enabled = action === 'add'
       ? (group.welcomeSet ? group.welcome : true)
@@ -151,17 +168,20 @@ export default {
 
     const jids = participants
       .map(e => (typeof e === 'string' ? e : (e?.id || e?.phoneNumber || e?.jid)))
-      .filter(Boolean);
+      .filter(Boolean)
+      .map(j => utils.normalizeJid(j));
     if (!jids.length) return;
 
     const key = `${id}:${action}`;
+    const now = Date.now();
     const existing = pending.get(key);
     if (existing) {
-      clearTimeout(existing.timer);
       for (const j of jids) {
         if (!existing.jids.includes(j)) existing.jids.push(j);
       }
-      existing.timer = setTimeout(() => void flushBatch(key), BATCH_MS);
+      const remaining = Math.max(0, MAX_BATCH_WAIT_MS - (now - existing.startedAt));
+      clearTimeout(existing.timer);
+      existing.timer = setTimeout(() => void flushBatch(key), Math.min(BATCH_MS, remaining));
     } else {
       pending.set(key, {
         bot,
@@ -169,6 +189,7 @@ export default {
         action,
         personality,
         jids: [...new Set(jids)],
+        startedAt: now,
         timer: setTimeout(() => void flushBatch(key), BATCH_MS),
       });
     }

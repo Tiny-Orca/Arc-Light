@@ -14,12 +14,8 @@ const resolveTarget = m => {
     [p.id, p.phoneNumber, p.lid].filter(Boolean).some(id => candidates.includes(utils.normalizeJid(id)))
   );
   const kickId = part?.id || m.sender;
-  const pn =
-    (part?.phoneNumber && utils.isPn(utils.normalizeJid(part.phoneNumber)) ? utils.normalizeJid(part.phoneNumber) : null) ||
-    candidates.find(x => utils.isPn(x)) ||
-    null;
-  const mentionId = pn || kickId;
-  const tag = `@${mentionId.split(':')[0].split('@')[0]}`;
+  const mentionId = utils.normalizeJid(kickId);
+  const tag = `@${mentionId.split('@')[0]}`;
   return { kickId, mentionId, tag };
 };
 

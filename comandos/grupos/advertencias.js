@@ -4,7 +4,7 @@ export default {
   description: 'Activa o desactiva el modo advertencias (3 advertencias antes de expulsar).',
   group: true,
   admin: true,
-  async execute(m, { personality, db, args, prefix }) {
+  async execute(m, { personality, db, utils, args, prefix }) {
     const opt = args[0]?.toLowerCase();
     const divider = personality.menu?.divider;
     const e1 = personality.emoji('🍙');
@@ -28,15 +28,17 @@ export default {
       if (!target) {
         return m.reply(`> ${e2} _Menciona o cita al usuario para reiniciar sus advertencias._`);
       }
+      const participants = m.groupMetadata?.participants || [];
+      const { jid, tag } = utils.mentionOf(target, participants);
       const group = db.getGroup(m.chat);
       const warnings = { ...(group.warnings || {}) };
       delete warnings[target];
+      delete warnings[jid];
       db.updateGroup(m.chat, { warnings });
       await m.react('✅');
-      const tag = target.split(':')[0].split('@')[0];
       return m.reply({
-        text: `${e2} Advertencias reiniciadas para @${tag} ${e3}`,
-        mentions: [target],
+        text: `${e2} Advertencias reiniciadas para ${tag} ${e3}`,
+        mentions: [jid],
       });
     }
 

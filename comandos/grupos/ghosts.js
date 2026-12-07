@@ -18,21 +18,23 @@ export default {
   aliases: ['fantasmas', 'inactivos', 'check'],
   description: 'Analiza la actividad del grupo, identifica inactivos y los elimina.',
   group: true,
-  async execute(m, { personality, bot, db, args, prefix }) {
+  async execute(m, { personality, bot, db, utils, args, prefix }) {
     const usersDB = db.getGroup(m.chat).users || {};
     const sub = args[0]?.toLowerCase();
 
     if (sub === 'info' || sub === 'stats') {
       const target = m.mentionedJid[0] || m.quoted?.sender || m.sender;
-      const tNum = numOf(target);
-      const found = Object.entries(usersDB).find(([k]) => numOf(k) === tNum)?.[1] || { messages: 0 };
+      const participants = m.groupMetadata?.participants || [];
+      const { jid, tag, part } = utils.mentionOf(target, participants);
+      const nums = new Set([numOf(target), numOf(jid), numOf(part?.phoneNumber)].filter(Boolean));
+      const found = Object.entries(usersDB).find(([k]) => nums.has(numOf(k)))?.[1] || { messages: 0 };
       const details = Object.entries(found)
         .filter(([k, v]) => k !== 'messages' && typeof v === 'number')
         .sort((a, b) => b[1] - a[1])
         .map(([k, v]) => `- ${TYPE_NAMES[k] || k}: ${v}`)
         .join('\n');
-      const txt = `${personality.emoji('🍙')} *Análisis de actividad*\n- Usuario: @${tNum}\n- *Total mensajes:* ${found.messages || 0}\n\n*Desglose:*\n${details || '- Sin datos detallados.'}`;
-      return m.reply({ text: txt, mentions: [target] });
+      const txt = `${personality.emoji('🍙')} *Análisis de actividad*\n- Usuario: ${tag}\n- *Total mensajes:* ${found.messages || 0}\n\n*Desglose:*\n${details || '- Sin datos detallados.'}`;
+      return m.reply({ text: txt, mentions: [jid] });
     }
 
     const participants = m.groupMetadata?.participants || [];

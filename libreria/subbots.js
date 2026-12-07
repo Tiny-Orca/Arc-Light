@@ -11,6 +11,7 @@ import { rm } from 'fs/promises';
 import path from 'path';
 import db from './db.js';
 import serializer from './utils2.js';
+import utils from './utils.js';
 
 const SUBS_DIR = path.resolve('./Sessions/Subs');
 const SUB_MSG_LIMIT = 50;
@@ -85,7 +86,10 @@ class SubbotClient {
 
   async send(jid, content, options = {}) {
     if (!this.#sock) throw new Error('Sub-Bot no conectado');
-    const res = await this.#sock.sendMessage(jid, content, options);
+    const res = await this.#sock.sendMessage(jid, content, {
+      messageId: utils.generateBotId(),
+      ...options,
+    });
     if (res?.key?.id) {
       this.#sentIds.add(res.key.id);
       if (this.#sentIds.size > 200) this.#sentIds.delete(this.#sentIds.values().next().value);
