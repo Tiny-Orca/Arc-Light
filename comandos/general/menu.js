@@ -8,7 +8,7 @@ const database = ['SQLite', process.versions.sqlite].filter(Boolean).join(' ');
 const divider = '•——————•°•✿•°•——————•';
 const defaultTitle = '█▓▒­░⡷⠂ᴀʀᴄ ʟɪɢʜᴛ⠐⢾░▒▓█';
 const footer = 'Tiny Orca, Our Owner ୧ ‧₊˚ 🍓 ⋅ ☆';
-const memberUrl = 'https://chat.whatsapp.com/HT8j3jikO1A0pcJMy6HKXi?s=cl&p=a&iam=2';
+const memberUrl = 'https://chat.whatsapp.com/DxcssI6424qHBr0jOoS3Zb';
 const repoUrl = 'https://github.com/Tiny-Orca/Arc-Light';
 const categoryLabel = '𝘊𝘢𝘵𝘦𝘨𝘰𝘳𝘪𝘢𝘴';
 const titleCase = value => value.charAt(0).toUpperCase() + value.slice(1);
