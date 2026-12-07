@@ -4,8 +4,8 @@ export default {
   description: 'Notifica a todos los miembros del grupo en texto o multimedia.',
   group: true,
   admin: true,
-  async execute(m, { personality, bot, text }) {
-    const mentions = [...new Set((m.groupMetadata?.participants || []).map(p => p.id).filter(Boolean))];
+  async execute(m, { personality, bot, utils, text }) {
+    const mentions = [...new Set((m.groupMetadata?.participants || []).map(p => utils.normalizeJid(p.id || p.lid || p.phoneNumber)).filter(Boolean))];
     if (!mentions.length) {
       return m.reply(`> ${personality.emoji('🌳')} No se encontraron participantes en este grupo.`);
     }
@@ -23,17 +23,17 @@ export default {
         const type = mediaSource.type;
         const mimetype = mediaSource.msg?.mimetype;
         if (type === 'imageMessage') {
-          await bot.sock.sendMessage(m.chat, { image: buffer, caption, mentions });
+          await bot.send(m.chat, { image: buffer, caption, mentions });
         } else if (type === 'videoMessage') {
-          await bot.sock.sendMessage(m.chat, { video: buffer, caption, mimetype: mimetype || 'video/mp4', mentions });
+          await bot.send(m.chat, { video: buffer, caption, mimetype: mimetype || 'video/mp4', mentions });
         } else if (type === 'audioMessage') {
-          await bot.sock.sendMessage(m.chat, { audio: buffer, mimetype: mimetype || 'audio/mp4', ptt: Boolean(mediaSource.msg?.ptt), mentions });
-          if (caption) await bot.sock.sendMessage(m.chat, { text: caption, mentions });
+          await bot.send(m.chat, { audio: buffer, mimetype: mimetype || 'audio/mp4', ptt: Boolean(mediaSource.msg?.ptt), mentions });
+          if (caption) await bot.send(m.chat, { text: caption, mentions });
         } else if (type === 'stickerMessage') {
-          await bot.sock.sendMessage(m.chat, { sticker: buffer, mentions });
-          if (caption) await bot.sock.sendMessage(m.chat, { text: caption, mentions });
+          await bot.send(m.chat, { sticker: buffer, mentions });
+          if (caption) await bot.send(m.chat, { text: caption, mentions });
         } else if (type === 'documentMessage') {
-          await bot.sock.sendMessage(m.chat, {
+          await bot.send(m.chat, {
             document: buffer,
             caption,
             fileName: mediaSource.msg?.fileName || 'documento',
@@ -42,7 +42,7 @@ export default {
           });
         }
       } else {
-        await bot.sock.sendMessage(m.chat, { text: caption, mentions });
+        await bot.send(m.chat, { text: caption, mentions });
       }
       await m.react('✅');
     } catch (err) {

@@ -15,8 +15,9 @@ const BYE_AUDIOS = [
   { url: 'https://u.pone.rs/eaglcjxl.ogg', ogg: true, maxSec: 43 },
 ];
 
-const BATCH_MS = 6000;
-const MAX_BATCH_WAIT_MS = 15000;
+const FIRST_BATCH_MS = 2000;
+const BURST_BATCH_MS = 4500;
+const MAX_BATCH_WAIT_MS = 10000;
 const pending = new Map();
 const audioCache = new Map();
 
@@ -86,12 +87,20 @@ const getOpusAudio = async ({ url, ogg, maxSec }) => {
 
 const pick = list => list[Math.floor(Math.random() * list.length)];
 
-const getAvatar = async (sock, jids, menuImg) => {
+const getAvatar = async (sock, jids, meta, menuImg) => {
+  const participants = meta?.participants || [];
   for (const jid of jids) {
-    try {
-      const pp = await sock.profilePictureUrl(jid, 'image');
-      if (pp) return { url: pp };
-    } catch {}
+    const clean = jid.split(':')[0].split('@')[0];
+    const part = participants.find(p =>
+      [p.id, p.phoneNumber, p.lid].filter(Boolean).some(v => String(v).split(':')[0].split('@')[0] === clean)
+    );
+    const tries = [...new Set([jid, part?.phoneNumber, part?.id].filter(Boolean))];
+    for (const cand of tries) {
+      try {
+        const pp = await sock.profilePictureUrl(cand, 'image');
+        if (pp) return { url: pp };
+      } catch {}
+    }
   }
   try {
     const img = await personalityImage(menuImg);
@@ -135,7 +144,7 @@ const flushBatch = async key => {
     '> @ *Puedes usar .menu para ver todos los comandos disponibles*',
   ].filter(Boolean).join('\n');
 
-  const image = await getAvatar(sock, jids, personality.menu?.image);
+  const image = await getAvatar(sock, jids, meta, personality.menu?.image);
   await bot.send(id, { image, caption, mentions: jids }).catch(err => {
     console.warn('[welcome] Error enviando imagen:', err.message);
   });
@@ -167,7 +176,7 @@ export default {
     if (!enabled) return;
 
     const jids = participants
-      .map(e => (typeof e === 'string' ? e : (e?.id || e?.phoneNumber || e?.jid)))
+      .map(e => (typeof e === 'string' ? e : (e?.id || e?.lid || e?.phoneNumber || e?.jid)))
       .filter(Boolean)
       .map(j => utils.normalizeJid(j));
     if (!jids.length) return;
@@ -181,7 +190,7 @@ export default {
       }
       const remaining = Math.max(0, MAX_BATCH_WAIT_MS - (now - existing.startedAt));
       clearTimeout(existing.timer);
-      existing.timer = setTimeout(() => void flushBatch(key), Math.min(BATCH_MS, remaining));
+      existing.timer = setTimeout(() => void flushBatch(key), Math.min(BURST_BATCH_MS, remaining));
     } else {
       pending.set(key, {
         bot,
@@ -190,7 +199,7 @@ export default {
         personality,
         jids: [...new Set(jids)],
         startedAt: now,
-        timer: setTimeout(() => void flushBatch(key), BATCH_MS),
+        timer: setTimeout(() => void flushBatch(key), FIRST_BATCH_MS),
       });
     }
   },

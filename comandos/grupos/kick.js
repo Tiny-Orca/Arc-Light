@@ -12,10 +12,11 @@ export default {
     }
     const participants = m.groupMetadata?.participants || [];
     const { jid, tag, part } = utils.mentionOf(target, participants);
-    const botNum = bot.number || (bot.sock.user?.id || '').split(':')[0].split('@')[0];
-    const targetNum = utils.extractNumber(part?.phoneNumber || target);
-    if (targetNum === botNum) return m.reply(`> ${personality.emoji('🌳')} No me puedo expulsar a mí mismo.`);
-    if (targetNum === m.senderNumber || jid === m.sender) return m.reply(`> ${personality.emoji('🌳')} No te puedes expulsar a ti mismo.`);
+    const targetIds = new Set([jid, target, part?.id, part?.lid, part?.phoneNumber].filter(Boolean).map(v => utils.extractNumber(v)));
+    const botIds = [bot.number, bot.sock.user?.id, bot.sock.user?.lid].filter(Boolean).map(v => utils.extractNumber(v));
+    const senderIds = [m.senderNumber, m.sender, m.senderLid].filter(Boolean).map(v => utils.extractNumber(v));
+    if (botIds.some(id => targetIds.has(id))) return m.reply(`> ${personality.emoji('🌳')} No me puedo expulsar a mí mismo.`);
+    if (senderIds.some(id => targetIds.has(id))) return m.reply(`> ${personality.emoji('🌳')} No te puedes expulsar a ti mismo.`);
     if (part?.admin) return m.reply(`> ${personality.emoji('🌳')} No puedes expulsar a otro administrador.`);
     await m.react('🚫');
     try {

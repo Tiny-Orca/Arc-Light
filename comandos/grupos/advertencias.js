@@ -29,11 +29,13 @@ export default {
         return m.reply(`> ${e2} _Menciona o cita al usuario para reiniciar sus advertencias._`);
       }
       const participants = m.groupMetadata?.participants || [];
-      const { jid, tag } = utils.mentionOf(target, participants);
+      const { jid, tag, part } = utils.mentionOf(target, participants);
       const group = db.getGroup(m.chat);
       const warnings = { ...(group.warnings || {}) };
-      delete warnings[target];
-      delete warnings[jid];
+      for (const k of [target, jid, part?.id, part?.lid, part?.phoneNumber].filter(Boolean)) {
+        delete warnings[k];
+        delete warnings[utils.normalizeJid(k)];
+      }
       db.updateGroup(m.chat, { warnings });
       await m.react('✅');
       return m.reply({

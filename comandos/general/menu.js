@@ -34,7 +34,7 @@ export default {
   name: 'menu',
   aliases: ['help', 'menu'],
   description: 'Muestra el menú interactivo y los comandos por categoría',
-  async execute(m, { prefix, handler, personality, bot, args = [] }) {
+  async execute(m, { prefix, handler, personality, bot, utils, args = [] }) {
     await m.react('🕓');
     const { menu, name, id } = personality;
     const categories = handler.categories;
@@ -75,16 +75,20 @@ export default {
     }
 
     const clock = getMenuClock(m, personality);
+    const { jid: senderMention, tag: senderTag } = utils.mentionOf(
+      m.senderLid || m.sender,
+      m.groupMetadata?.participants || [],
+    );
     const text = [
       menu.divider || divider,
       `   _*${heading}*_`,
-      `> *${clock.greeting}* @${m.senderNumber} ⋆ ☄.`,
+      `> *${clock.greeting}* ${senderTag || `@${m.senderNumber}`} ⋆ ☄.`,
       [`✎ *Versión* : ${version}`, `✎ *Database* : ${database}`, '✎ *Librería* : Baileys / Bugleys', `✎ *Origen del número* : ${clock.country}`, `✎ *Hora ${clock.source}* : ${clock.time}`].join('\n'),
       menu.quote && `> _"${menu.quote}"_`,
       '_*ᯓ★ Si encuentras un fallo o algo similar, *contacta con el creador.*_',
     ].filter(Boolean).join('\n\n');
 
-    const mentions = [m.sender];
+    const mentions = [senderMention || m.sender];
     const createButton = () => {
       const button = new Button(bot.sock)
         .setBody(text)

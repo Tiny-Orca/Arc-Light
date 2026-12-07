@@ -38,24 +38,25 @@ export default {
     }
 
     const participants = m.groupMetadata?.participants || [];
-    const botNum = numOf(bot.sock.user?.id);
+    const botIds = new Set([bot.number, bot.sock.user?.id, bot.sock.user?.lid].filter(Boolean).map(numOf));
     const byNum = new Map();
-    for (const [k, v] of Object.entries(usersDB)) byNum.set(numOf(k), v?.messages || 0);
+    for (const [k, v] of Object.entries(usersDB)) byNum.set(numOf(k), (byNum.get(numOf(k)) || 0) + (v?.messages || 0));
 
     const ghosts = [];
     const actives = [];
     for (const p of participants) {
-      const pNum = numOf(p.phoneNumber || p.id);
-      if (pNum === botNum || numOf(p.id) === botNum) continue;
-      const count = byNum.get(pNum) ?? byNum.get(numOf(p.id)) ?? 0;
-      if (count === 0) ghosts.push(p);
-      else actives.push({ id: p.id, num: numOf(p.id), count });
+      const ids = [p.id, p.phoneNumber, p.lid].filter(Boolean).map(numOf);
+      if (ids.some(id => botIds.has(id))) continue;
+      const count = ids.reduce((acc, id) => Math.max(acc, byNum.get(id) || 0), 0);
+      const mJid = utils.normalizeJid(p.id || p.lid || p.phoneNumber);
+      if (count === 0) ghosts.push({ ...p, mentionJid: mJid });
+      else actives.push({ id: mJid, num: numOf(mJid), count });
     }
 
     if (sub !== 'kick') {
       actives.sort((a, b) => b.count - a.count);
       const top3 = actives.slice(0, 3).map((u, i) => `${i + 1}. @${u.num} (${u.count})`).join('\n');
-      const preview = ghosts.slice(0, 10).map(p => `▸ @${numOf(p.id)}`).join('\n');
+      const preview = ghosts.slice(0, 10).map(p => `▸ @${numOf(p.mentionJid)}`).join('\n');
       const more = ghosts.length > 10 ? `\n... y ${ghosts.length - 10} más.` : '';
       const txt =
         `${personality.emoji('🍙')} *Radiografía del grupo*\n\n` +
@@ -65,7 +66,7 @@ export default {
         `*Top activos:*\n${top3 || 'Nadie ha hablado aún.'}\n\n` +
         `*Fantasmas:*\n${preview || 'Ninguno.'}${more}\n\n` +
         `> *${prefix}ghosts info @user* · *${prefix}ghosts kick*`;
-      const mentions = [...actives.slice(0, 3).map(u => u.id), ...ghosts.slice(0, 10).map(p => p.id)];
+      const mentions = [...actives.slice(0, 3).map(u => u.id), ...ghosts.slice(0, 10).map(p => p.mentionJid)];
       return m.reply({ text: txt, mentions });
     }
 
