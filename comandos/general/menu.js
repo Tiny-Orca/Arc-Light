@@ -85,7 +85,7 @@ export default {
       `> *${clock.greeting}* ${senderTag || `@${m.senderNumber}`} ⋆ ☄.`,
       [`✎ *Versión* : ${version}`, `✎ *Database* : ${database}`, '✎ *Librería* : Baileys / Bugleys', `✎ *Origen del número* : ${clock.country}`, `✎ *Hora ${clock.source}* : ${clock.time}`].join('\n'),
       menu.quote && `> _"${menu.quote}"_`,
-      '_*ᯓ★ Si encuentras un fallo o algo similar, *contacta con el creador.*_',
+      '_*ᯓ★ Si encuentras un fallo o algo similar, contacta con los creadores._',
     ].filter(Boolean).join('\n\n');
 
     const mentions = [senderMention || m.sender];
