@@ -1,7 +1,7 @@
 export default {
   name: 'bots',
   aliases: ['sockets', 'listbots'],
-  description: 'Muestra los bots (Principal y Sub-Bots) activos.',
+  description: 'Muestra los sockets activos.',
   async execute(m, { args, db, subbots, personality, utils }) {
     const e1 = personality.emoji('🍙');
     const e2 = personality.emoji('🌳');
@@ -23,13 +23,13 @@ export default {
     for (const b of shownBots) {
       const { jid, tag } = utils.mentionOf(b.jid || b.number, participants);
       if (jid) mentions.push(jid);
-      const role = b.isMain ? `Principal · ${globalThis.botName}` : 'Sub-Bot';
+      const role = b.isMain ? `Owner · ${globalThis.botName}` : 'Sub-Bot';
       const tags = [
         primaryBot === b.number ? 'Primario' : '',
         b.selfMode ? 'Privado' : '',
       ].filter(Boolean).join(' · ');
       const extra = tags ? ` [${tags}]` : '';
-      lines.push(`> • *${role}*${extra} › ${tag} \`(${utils.formatUptime(b.uptimeMs)})\``);
+      lines.push(`> • *${role}* › ${tag} \`\n(${utils.formatUptime(b.uptimeMs)})\``);
     }
 
     const title = showAll || !m.isGroup
