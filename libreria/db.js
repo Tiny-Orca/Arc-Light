@@ -13,6 +13,7 @@ export class DatabaseManager {
   #groupCache = new Map();
   #userCache = new Map();
   #subbotCache = new Map();
+  #settingsCache = new Map();
   #dirtyGroups = new Set();
   #dirtyUsers = new Set();
   #flushTimer = null;
@@ -31,6 +32,7 @@ export class DatabaseManager {
       CREATE TABLE IF NOT EXISTS groups (jid TEXT PRIMARY KEY, settings TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS users (jid TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS subbots (id TEXT PRIMARY KEY, settings TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
   }
 
@@ -45,6 +47,8 @@ export class DatabaseManager {
       setUser: this.#db.prepare('INSERT INTO users (jid, data) VALUES (?, ?) ON CONFLICT(jid) DO UPDATE SET data = excluded.data'),
       getSubbot: this.#db.prepare('SELECT settings FROM subbots WHERE id = ?'),
       setSubbot: this.#db.prepare('INSERT INTO subbots (id, settings) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET settings = excluded.settings'),
+      getSetting: this.#db.prepare('SELECT value FROM settings WHERE key = ?'),
+      setSetting: this.#db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
     };
   }
 
@@ -224,6 +228,22 @@ export class DatabaseManager {
     const updated = { ...this.getSubbot(id), ...patch };
     this.#cacheSet(this.#subbotCache, id, updated);
     this.#stmts.setSubbot.run(id, JSON.stringify(updated));
+    return updated;
+  }
+
+  getBotSettings() {
+    if (this.#settingsCache.has('bot')) return this.#settingsCache.get('bot');
+    const row = this.#stmts.getSetting.get('bot');
+    const defaults = { antiprivado: false };
+    const data = row ? { ...defaults, ...JSON.parse(row.value) } : defaults;
+    this.#settingsCache.set('bot', data);
+    return data;
+  }
+
+  updateBotSettings(patch) {
+    const updated = { ...this.getBotSettings(), ...patch };
+    this.#settingsCache.set('bot', updated);
+    this.#stmts.setSetting.run('bot', JSON.stringify(updated));
     return updated;
   }
 
