@@ -1,6 +1,6 @@
 export default {
   name: 'gemini',
-  aliases: ['gem', 'bard'],
+  aliases: ['gem', 'bard', 'gemini'],
   description: 'Conversa con Google Gemini.',
   async execute(m, { personality, text, prefix }) {
     const prompt = (text || m.quoted?.body || '').trim();
