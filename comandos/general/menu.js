@@ -99,8 +99,8 @@ export default {
           list_title: 'Selecciona lo que buscas',
           button_title: 'Click Aquí',
         } })
-        .addUrl('𝘝𝘰𝘭𝘷𝘦𝘳𝘵𝘦 𝘔𝘪𝘦𝘮𝘣𝘳𝘰', memberUrl)
-        .addUrl('𝘙𝘦𝘱𝘰𝘴𝘪𝘵𝘰𝘳𝘪𝘰 / 𝘊𝘰𝘥𝘪𝘨𝘰', repoUrl);
+        .addUrl('𝘎𝘳𝘶𝘱𝘰', memberUrl)
+        .addUrl('𝘙𝘦𝘱𝘰𝘴𝘪𝘵𝘰𝘳𝘪𝘰', repoUrl);
       if (categories.size) populateCategories(button, categories, prefix);
       return button;
     };
