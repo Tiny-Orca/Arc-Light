@@ -1,5 +1,3 @@
-import { resolvePersonality } from '../libreria/personalidades.js';
-
 export default {
   async before(m, { bot, db, group }) {
     if (!m.isGroup || m.key?.fromMe || m.fromMe) return;
@@ -26,20 +24,11 @@ export default {
       m.message?.extendedTextMessage?.contextInfo?.mentionedJid
     ].filter(Array.isArray).flat();
 
-    const matched = mentions
-      .map(normalize)
-      .filter(jid => botIds.includes(jid));
-
-    if (!matched.length) return;
+    if (!mentions.some(jid => botIds.includes(normalize(jid)))) return;
 
     const body = String(m.body || '');
 
     if (globalThis.prefixes?.some(p => p && body.startsWith(p))) return;
-
-    const personality = resolvePersonality(
-      group?.personality,
-      'chatgpt'
-    );
 
     const prompt = body
       .replace(/@(\d+)/g, (mention, id) =>
@@ -51,13 +40,11 @@ export default {
       .trim() || m.quoted?.body?.trim() || '';
 
     if (!prompt) {
-      await m.reply(
-        `> ${personality.emoji('🌳')} ¿En qué puedo ayudarte?`
-      );
+      await m.reply('> ¿En qué puedo ayudarte?');
       return true;
     }
 
-    await m.react(personality.emoji('🕓'));
+    await m.react('🕓');
 
     try {
       const res = await api('/chatgpt', { q: prompt });
@@ -73,9 +60,9 @@ export default {
       }
 
       await m.reply(data.text.trim());
-      await m.react(personality.emoji('✅'));
+      await m.react('✅');
     } catch (err) {
-      await m.react(personality.emoji('❌'));
+      await m.react('❌');
       await m.reply(`> Error: ${err.message}`);
     }
 
