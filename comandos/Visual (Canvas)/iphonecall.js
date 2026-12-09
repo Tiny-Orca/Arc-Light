@@ -373,24 +373,24 @@ export default {
   name: 'iphonecall',
   aliases: [],
   description: 'Genera una imagen de llamada de iPhone.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     const raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
     const p = `${usedPrefix || '.'}${command || 'iphonecall'}`
 
     if (!raw) {
-        return say(`Formato: ${p} nombre|duración\nEjemplo: ${p} Alex|02:56:39\n\nDuración: 02:56:39, 5:30, 90 (segundos) o 1j2m3d.\nOpcional: envía o responde a una foto para el fondo desenfocado.`)
+        return say(`Indica el nombre del contacto y la duración de la llamada.\n\n*Formato:* *${p} nombre|duración*\n*Ejemplo:* *${p} Alex|02:56:39*\n\n*Duración:* 02:56:39, 5:30, 90 (segundos) o 1j2m3d.\n*Opcional:* envía o responde a una foto para el fondo desenfocado.`)
     }
 
     const [namePart, ...rest] = raw.split('|')
@@ -419,7 +419,7 @@ export default {
     } catch (error) {
         console.error('[CALLIPHONE]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

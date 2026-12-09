@@ -322,17 +322,17 @@ export default {
   name: 'typequote',
   aliases: [],
   description: 'Genera una cita tipográfica con fondo y color.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -363,7 +363,7 @@ export default {
     if (!raw && m.quoted && !source) raw = (m.quoted.body || '').trim()
 
     const p = `${usedPrefix || '.'}${command || 'typequote'}`
-    const usage = `Formato:\n${p} [1-4/azul/negro] [color] texto\nEjemplo: ${p} 3 rojo Aquel día llovía...\n\nFondo: 1-2 azul, 3-4 negro, vacío = aleatorio.\nColores: rojo, verde, amarillo, naranja, morado, rosa, blanco, gris, turquesa, marrón, dorado, azul marino (navy) o hexadecimal (#ff0000). Para usar azul/negro como color de texto, escribe primero el número de fondo.\nPuedes enviar o responder a una foto para usarla de fondo, o responder a un mensaje de texto.`
+    const usage = `Escribe una frase y, si lo deseas, elige el fondo y el color del texto.\n\n*Formato:*\n*${p} [1-4/azul/negro] [color] texto*\n*Ejemplo:* *${p} 3 rojo Aquel día llovía...*\n\n*Fondo:* 1-2 azul, 3-4 negro, vacío = aleatorio.\n*Colores:* rojo, verde, amarillo, naranja, morado, rosa, blanco, gris, turquesa, marrón, dorado, azul marino (navy) o hexadecimal (#ff0000). Para usar azul/negro como color de texto, escribe primero el número de fondo.\nPuedes enviar o responder a una foto para usarla de fondo, o responder a un mensaje de texto.`
 
     if (!raw) return say(usage)
     if (raw.length > MAX_CHARS) {
@@ -382,7 +382,7 @@ export default {
     } catch (error) {
         console.error('[CERITABG]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

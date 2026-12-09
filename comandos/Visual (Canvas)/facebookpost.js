@@ -758,7 +758,7 @@ export default {
   name: 'facebookpost',
   aliases: [],
   description: 'Genera una publicación simulada de Facebook.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
@@ -783,14 +783,14 @@ export default {
             await react("❌");
 
             return m.reply(
-                `𖹭 Publicación de Facebook\n\n` +
-                    `Formato:\n${p}${cmd} nombre|hora|texto|reacciones|compartidos\n\n` +
+                `> ${personality.emoji('🌳')} *Publicación de Facebook*\n\n` +
+                    `*Formato:*\n*${p}${cmd} nombre|hora|texto|reacciones|compartidos*\n\n` +
                     `• Fotos: envía o responde a una imagen (máximo 2, primero la citada).\n` +
                     `• Grupo: Nombre ▶ Grupo\n` +
                     `• Hora vacía = automática.\n` +
                     `• Reacciones vacías = aleatorias; puedes elegir hasta 3 tipos: like love haha wow sad angry.\n` +
                     `• Saltos de línea: \\n\n` +
-                    `Ejemplo:\n${p}${cmd} Alex ▶ Amigos|Wednesday at 08.01|Hola a todos|890 like haha angry|1143`
+                    `*Ejemplo:*\n*${p}${cmd} Alex ▶ Amigos|Wednesday at 08.01|Hola a todos|890 like haha angry|1143*`
             );
         }
 
@@ -835,7 +835,7 @@ export default {
 
         await react("❌");
 
-        await m.reply(`Error de Facebook\n\n${error.message || "No se pudo generar la publicación."}`);
+        await m.reply(`> ${personality.emoji('🌳')} Error: ${error.message || "No se pudo generar la publicación."}`);
     }
   }
 }

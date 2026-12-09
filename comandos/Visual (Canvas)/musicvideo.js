@@ -10,7 +10,7 @@ export default {
   name: 'musicvideo',
   aliases: ["musicimage"],
   description: 'Genera un póster musical animado con audio.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
@@ -3060,32 +3060,32 @@ export default {
     const finalQueries = queries.slice(0, MAX_SONGS)
     const p = `${prefix}${usedCmd}`
     const usage =
-        `🎬 *Póster musical animado*\n` +
+        `*Póster musical animado*\n` +
         `Envía o responde a una foto con:\n` +
         `• Video (predeterminado ${DEFAULT_DURATION}s, ${MIN_DURATION}–${MAX_DURATION}s):\n` +
-        `  ${p} canción1 | canción2 | canción3 | canción4\n` +
-        `  ${p} 15s | Yellow Coldplay | Clocks Coldplay\n` +
+        `  *${p} canción1 | canción2 | canción3 | canción4*\n` +
+        `  *${p} 15s | Yellow Coldplay | Clocks Coldplay*\n` +
         `• Selecciona el audio (predeterminado: canción 1):\n` +
-        `  ${p} 18s #2 | canción1 | canción2 | canción3 | canción4\n` +
+        `  *${p} 18s #2 | canción1 | canción2 | canción3 | canción4*\n` +
         `• Póster estático HD:\n` +
-        `  ${prefix}musicimage canción1 | canción2 | canción3 | canción4\n` +
-        `  o ${p} foto | canción1 | canción2\n\n` +
+        `  *${prefix}musicimage canción1 | canción2 | canción3 | canción4*\n` +
+        `  o *${p} foto | canción1 | canción2*\n\n` +
         `Introduce de 1 a 4 canciones separadas por |. Escribe título y artista para obtener portada, duración y audio correctos.\n` +
         `La persona se recorta automáticamente y aparece frente a las tarjetas (también admite PNG transparente como documento).`
 
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => m.reply(t)
+    const say = t => m.reply(`> ${personality.emoji('🌳')} ${t}`)
     const key = keyOf(m)
 
     if (durationErr !== null) {
-        return say(`⏱️ La duración del video debe estar entre *${MIN_DURATION} segundos* y *${MAX_DURATION} segundos* (ingresaste ${durationErr}s).\nEjemplo: ${p} 15s | canción1 | canción2`)
+        return say(`La duración del video debe estar entre *${MIN_DURATION} segundos* y *${MAX_DURATION} segundos* (ingresaste ${durationErr}s).\n*Ejemplo:* *${p} 15s | canción1 | canción2*`)
     }
 
     if (!finalQueries.length) return say(usage)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     active.add(key)
@@ -3114,7 +3114,7 @@ export default {
     } catch (error) {
         console.error('[POSTERMUSIC]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

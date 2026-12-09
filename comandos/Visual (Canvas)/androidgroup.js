@@ -691,17 +691,17 @@ export default {
   name: 'androidgroup',
   aliases: [],
   description: 'Genera una vista de grupo de WhatsApp en Android.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Espera a que termine el proceso anterior.')
+        return say('Espera a que termine el proceso anterior.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -711,7 +711,7 @@ export default {
     const p = `${usedPrefix || '.'}${command || 'androidgroup'}`
     if (!cfg.name) {
         return say(
-            `Ejemplos:\n${p} Amigos|1|Bienvenidos\n${p} Comunidad|256|Descripción del grupo\n\nFormato: nombre|miembros|descripción|lápiz\nMiembros: número.\nDescripción: opcional; usa \\n para saltos de línea.\nLápiz: off para ocultar el icono.\nPuedes dejar campos vacíos: ${p} Amigos||Bienvenidos\n\nEnvía o responde a una foto para el grupo; sin foto se usa el icono predeterminado.`
+            `Escribe el nombre del grupo y, si deseas, sus datos adicionales.\n\n*Ejemplos:*\n*${p} Amigos|1|Bienvenidos*\n*${p} Comunidad|256|Descripción del grupo*\n\n*Formato:* nombre|miembros|descripción|lápiz\n*Miembros:* número.\n*Descripción:* opcional; usa \\n para saltos de línea.\n*Lápiz:* off para ocultar el icono.\nPuedes dejar campos vacíos: *${p} Amigos||Bienvenidos*\n\nEnvía o responde a una foto para el grupo; sin foto se usa el icono predeterminado.`
         )
     }
 
@@ -726,7 +726,7 @@ export default {
     } catch (error) {
         console.error('[GRUPWAANDRO]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

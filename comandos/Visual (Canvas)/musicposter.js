@@ -4,7 +4,7 @@ export default {
   name: 'musicposter',
   aliases: [],
   description: 'Genera un póster musical estático.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
@@ -2231,12 +2231,12 @@ export default {
     const COMMAND = 'musicposter'
 
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => m.reply(t)
+    const say = t => m.reply(`> ${personality.emoji('🌳')} ${t}`)
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -2250,7 +2250,7 @@ export default {
         .slice(0, MAX_SONGS)
 
     const p = `${usedPrefix}${COMMAND}`
-    const usage = `Envía o responde a una foto con:\n${p} canción1 | canción2 | canción3 | canción4\nEjemplo: ${p} Yellow Coldplay | Clocks Coldplay\n\nIntroduce de 1 a 4 canciones separadas por |. Escribe título y artista para obtener la portada y duración correctas.\nLa persona se recorta y aparece frente a las tarjetas. Sin foto, se usa la portada de la primera canción. También puedes responder a un PNG transparente enviado como documento.`
+    const usage = `Envía o responde a una foto con:\n*${p} canción1 | canción2 | canción3 | canción4*\n*Ejemplo:* *${p} Yellow Coldplay | Clocks Coldplay*\n\nIntroduce de 1 a 4 canciones separadas por |. Escribe título y artista para obtener la portada y duración correctas.\nLa persona se recorta y aparece frente a las tarjetas. Sin foto, se usa la portada de la primera canción. También puedes responder a un PNG transparente enviado como documento.`
 
     if (!queries.length) return say(usage)
 
@@ -2265,7 +2265,7 @@ export default {
     } catch (error) {
         console.error('[POSTERMUSIC]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

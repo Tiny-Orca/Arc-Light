@@ -753,14 +753,14 @@ async function renderTelegramProfile(data, profileBuffer, channelBuffer = null) 
 
 function help(prefix, command) {
     return (
-        `📱 *GENERADOR DE PERFIL DE TELEGRAM*\n\n` +
+        `*Perfil de Telegram*\n\n` +
         `Responde a una foto con:\n` +
-        `${prefix}${command} nombre|canal|usuario|cumpleaños|biografía\n\n` +
-        `Ejemplo:\n` +
-        `${prefix}${command} Alex|Mi canal|alex|14 Dec|Música e historias.\n\n` +
-        `🖼️ Foto de perfil: imagen citada.\n` +
-        `📢 Foto del canal: tu foto de perfil de WhatsApp.\n` +
-        `📝 Usa \\n para saltos de línea en la biografía.`
+        `*${prefix}${command} nombre|canal|usuario|cumpleaños|biografía*\n\n` +
+        `*Ejemplo:*\n` +
+        `*${prefix}${command} Alex|Mi canal|alex|14 Dec|Música e historias.*\n\n` +
+        `Foto de perfil: imagen citada.\n` +
+        `Foto del canal: tu foto de perfil de WhatsApp.\n` +
+        `Usa \\n para saltos de línea en la biografía.`
     )
 }
 
@@ -923,7 +923,7 @@ export default {
   name: 'telegramprofile',
   aliases: [],
   description: 'Genera una vista de perfil de Telegram.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
@@ -934,13 +934,14 @@ export default {
     const chat = m.chat || m.raw.key?.remoteJid
 
     const reply = async message => {
+        const formatted = `> ${personality.emoji('🌳')} ${message.replace(/^(?:❌|⏳|📱)\s*/u, '').replace('*ERROR AL GENERAR EL PERFIL DE TELEGRAM*', 'Error al generar el perfil de Telegram.')}`
         if (typeof m.reply === 'function') {
-            return m.reply(message)
+            return m.reply(formatted)
         }
 
         return bot.send(
             chat,
-            { text: message },
+            { text: formatted },
             { quoted: m.raw }
         )
     }
@@ -966,7 +967,7 @@ export default {
         data = parseTelegramProfile(input)
     } catch (error) {
         return reply(
-            `❌ ${error.message}\n\n${help(prefix, cmd)}`
+            `Error: ${error.message}\n\n${help(prefix, cmd)}`
         )
     }
 

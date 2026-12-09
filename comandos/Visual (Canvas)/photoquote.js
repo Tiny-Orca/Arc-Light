@@ -228,23 +228,23 @@ export default {
   name: 'photoquote',
   aliases: [],
   description: 'Genera una cita sobre una fotografía.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     const raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
     const p = `${usedPrefix || '.'}${command || 'photoquote'}`
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
-    const usage = `Envía o responde a una foto con:\n${p} título|texto|autor\nEjemplo: ${p} Reflexión|Cada día es una nueva oportunidad.|Alex\n\nEl autor es opcional.`
+    const usage = `Envía o responde a una foto con:\n*${p} título|texto|autor*\n*Ejemplo:* *${p} Reflexión|Cada día es una nueva oportunidad.|Alex*\n\nEl autor es opcional.`
 
     if (!source) return say(usage)
 
@@ -267,7 +267,7 @@ export default {
     } catch (error) {
         console.error('[QUOTEFOTO]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

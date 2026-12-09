@@ -141,28 +141,28 @@ export default {
   name: 'discordcall',
   aliases: [],
   description: 'Genera una llamada de Discord con dos imágenes.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
-    const say = text => bot.send(chat, { text }, { quoted: m.raw })
+    const say = text => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${text}` }, { quoted: m.raw })
 
-    if (!source) return say(`Envía una foto con el comando ${usedPrefix || "."}${command || "discordcall"} o responde a una foto.`)
+    if (!source) return say(`Envía una foto con el comando *${usedPrefix || "."}${command || "discordcall"}* o responde a una foto.`)
 
     try {
         const top = await getPhoto(bot, source)
-        const sent = await say('📷 Primera foto recibida. Responde a este mensaje con la segunda foto (límite: 3 minutos).')
+        const sent = await say('Primera foto recibida. Responde a este mensaje con la segunda foto (límite: 3 minutos).')
         const key = keyOf(m)
-        const entry = { top, promptId: sent.key.id }
+        const entry = { top, promptId: sent.key.id, marker: personality.emoji('🌳') }
 
         clearTimeout(pending.get(key)?.timer)
         entry.timer = setTimeout(() => pending.delete(key), TTL)
         pending.set(key, entry)
     } catch (error) {
         console.error('[FAKECALLDC2]', error)
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     }
   },
 
@@ -187,7 +187,7 @@ export default {
         await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
     } catch (error) {
         console.error('[FAKECALLDC2]', error)
-        await bot.send(chat, { text: `❌ Error: ${error.message}. Vuelve a enviar la primera foto.` }, { quoted: m.raw })
+        await bot.send(chat, { text: `> ${entry.marker} Error: ${error.message}. Vuelve a enviar la primera foto.` }, { quoted: m.raw })
     } finally {
         active.delete(key)
     }

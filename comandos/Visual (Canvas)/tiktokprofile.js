@@ -983,17 +983,17 @@ export default {
   name: 'tiktokprofile',
   aliases: [],
   description: 'Genera una vista de perfil de TikTok.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Espera a que termine el proceso anterior.')
+        return say('Espera a que termine el proceso anterior.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -1003,7 +1003,7 @@ export default {
     const p = `${usedPrefix || '.'}${command || 'tiktokprofile'}`
     if (!(cfg.name || '').trim() && !(cfg.user || '').trim()) {
         return say(
-            `Ejemplo:\n${p} Alex|alex|10|900000|2000000|Mi biografía|Hola|13+\n\nFormato: nombre|usuario|seguidos|seguidores|me gusta|biografía|nota|insignia\nHistoria: agrega |Etiqueta>URLfoto al final.\nSaltos de línea en la biografía: \\n\nCampos vacíos: Alex|alex||||||13+\n\nEnvía o responde a una foto para el perfil.`
+            `Indica el nombre o usuario del perfil. Los demás campos son opcionales.\n\n*Ejemplo:*\n*${p} Alex|alex|10|900000|2000000|Mi biografía|Hola|13+*\n\n*Formato:* nombre|usuario|seguidos|seguidores|me gusta|biografía|nota|insignia\n*Historia:* agrega |Etiqueta>URLfoto al final.\nSaltos de línea en la biografía: \\n\n*Campos vacíos:* Alex|alex||||||13+\n\nEnvía o responde a una foto para el perfil.`
         )
     }
     if (!(cfg.name || '').trim()) cfg.name = cfg.user
@@ -1019,7 +1019,7 @@ export default {
     } catch (error) {
         console.error('[PROFILETIKTOK]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

@@ -374,17 +374,17 @@ export default {
   name: 'mlhistory',
   aliases: [],
   description: 'Genera un historial de partida de Mobile Legends.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     const raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
@@ -392,7 +392,7 @@ export default {
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
 
     if (!source) {
-        return say(`Envía o responde a una foto del héroe con:\n${p} estrellas\nEjemplo: ${p} 500\n\nOpcional: ${p} estrellas|bajas|muertes|asistencias\nEjemplo: ${p} 500|20|2|7`)
+        return say(`Envía o responde a una foto del héroe con:\n*${p} estrellas*\n*Ejemplo:* *${p} 500*\n\n*Opcional:* *${p} estrellas|bajas|muertes|asistencias*\n*Ejemplo:* *${p} 500|20|2|7*`)
     }
 
     const parts = raw ? raw.split('|').map(s => s.trim()) : []
@@ -429,7 +429,7 @@ export default {
     } catch (error) {
         console.error('[HISTORYML]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

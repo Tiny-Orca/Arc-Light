@@ -654,17 +654,17 @@ export default {
   name: 'iphonephoto',
   aliases: [],
   description: 'Genera un mensaje de iPhone con imagen o sticker.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Espera a que termine el proceso anterior.')
+        return say('Espera a que termine el proceso anterior.')
     }
 
     const own = kindOf(m)
@@ -676,7 +676,7 @@ export default {
     if (!raw && m.quoted && source !== m) raw = (m.quoted.body || m.quoted.caption || '').trim()
 
     const p = `${usedPrefix || '.'}${command || 'iphonephoto'}`
-    if (!raw && !source) return say(`Ejemplo:\n${p} texto\nTambién puedes responder a una foto, sticker o mensaje.`)
+    if (!raw && !source) return say(`Escribe un texto o adjunta una imagen.\n\n*Ejemplo:*\n*${p} texto*\nTambién puedes responder a una foto, sticker o mensaje.`)
     if (raw.length > MAX_CHARS) {
         await react(bot, chat, m.raw.key, '❌')
         return say(`Máximo ${MAX_CHARS} caracteres.`)
@@ -693,7 +693,7 @@ export default {
     } catch (error) {
         console.error('[IQC5]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

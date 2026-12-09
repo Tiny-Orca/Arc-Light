@@ -167,17 +167,17 @@ export default {
   name: 'handletter',
   aliases: [],
   description: 'Genera una carta manuscrita.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     let raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
@@ -190,7 +190,7 @@ export default {
     if (!raw) raw = String(m.quoted?.body || m.quoted?.msg?.text || m.quoted?.msg?.conversation || '').trim()
     const p = `${usedPrefix || '.'}${command || 'handletter'}`
 
-    if (!raw) return say(`Formato: ${p} (color) texto\nColores: negro (predeterminado), azul, rojo.\nTambién puedes responder a un mensaje con ${p} (color).\nEjemplo: ${p} rojo Hola, esta es mi carta.`)
+    if (!raw) return say(`Escribe el texto de tu carta o responde a un mensaje.\n\n*Formato:* *${p} (color) texto*\n*Colores:* negro (predeterminado), azul, rojo.\nTambién puedes responder a un mensaje con *${p} (color)*.\n*Ejemplo:* *${p} rojo Hola, esta es mi carta*.`)
     if (raw.length > MAX_CHARS) {
         await react(bot, chat, m.raw.key, '❌')
         return say(`Máximo ${MAX_CHARS} caracteres.`)
@@ -206,7 +206,7 @@ export default {
     } catch (error) {
         console.error('[NULISSURAT]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

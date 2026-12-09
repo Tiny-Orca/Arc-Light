@@ -646,17 +646,17 @@ export default {
   name: 'iphonechat',
   aliases: [],
   description: 'Genera una conversación de iPhone con fondo personalizado.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -664,7 +664,7 @@ export default {
     if (!raw && m.quoted && !source) raw = (m.quoted.body || '').trim()
 
     const p = `${usedPrefix || '.'}${command || 'iphonechat'}`
-    const usage = `Ejemplo: ${p} Hola 😂\nOpcional: envía o responde a una foto para el fondo.`
+    const usage = `Escribe el mensaje que quieres mostrar o responde a un mensaje de texto.\n\n*Ejemplo:* *${p} Hola 😂*\n*Opcional:* envía o responde a una foto para el fondo.`
 
     if (!raw) return say(usage)
     if (raw.length > MAX_CHARS) {
@@ -683,7 +683,7 @@ export default {
     } catch (error) {
         console.error('[IQC4]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

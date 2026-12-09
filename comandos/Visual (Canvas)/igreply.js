@@ -448,17 +448,17 @@ export default {
   name: 'igreply',
   aliases: [],
   description: 'Genera una respuesta a una historia de Instagram.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Espera a que termine el proceso anterior.')
+        return say('Espera a que termine el proceso anterior.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -468,7 +468,7 @@ export default {
     const p = `${usedPrefix || '.'}${command || 'igreply'}`
     if (!source || !cfg.caption) {
         return say(
-            `Envía o responde a una foto y escribe el texto.\n\nEjemplos:\n${p} Qué buena foto\n${p} Qué buena foto|🔥\n${p} Qué buena foto|🔥|Today 10:44 am\n\nFormato: texto|reacción|hora|etiqueta\nReacción: hasta 3 emojis; off para desactivar.\nSaltos de línea: \\n\nHora: 10:44 am se convierte en Today 10:44 am.\nEtiqueta: texto sobre la historia (predeterminado: Replied to your story).\nCampos opcionales: ${p} Hola||9:41 pm`
+            `Envía o responde a una foto y escribe el texto.\n\n*Ejemplos:*\n*${p} Qué buena foto*\n*${p} Qué buena foto|🔥*\n*${p} Qué buena foto|🔥|Today 10:44 am*\n\n*Formato:* texto|reacción|hora|etiqueta\n*Reacción:* hasta 3 emojis; off para desactivar.\n*Saltos de línea:* \\n\n*Hora:* 10:44 am se convierte en Today 10:44 am.\n*Etiqueta:* texto sobre la historia (predeterminado: Replied to your story).\n*Campos opcionales:* *${p} Hola||9:41 pm*`
         )
     }
 
@@ -483,7 +483,7 @@ export default {
     } catch (error) {
         console.error('[IGREPLY]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

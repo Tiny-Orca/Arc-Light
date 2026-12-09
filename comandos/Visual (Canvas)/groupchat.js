@@ -777,17 +777,17 @@ export default {
   name: 'groupchat',
   aliases: [],
   description: 'Genera un mensaje simulado de grupo.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Espera a que termine el proceso anterior.')
+        return say('Espera a que termine el proceso anterior.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -798,7 +798,7 @@ export default {
     if (!source && (isVideo(m) || isVideo(m.quoted))) return say('No se admiten videos ni GIF. Envía o responde a una imagen o sticker.')
     if (!cfg.name || (!source && !cfg.text)) {
         return say(
-            `Ejemplos:\n${p} Alex|Hola a todos\n${p} Alex|Texto de la imagen|12:46\n\nFormato: nombre|texto|hora|avatar|color\nEnvía o responde a una imagen o sticker. El texto es el pie de foto (no se usa para stickers).\nHora vacía: hora actual (WIB).\nAvatar: URL de la foto o inicial del nombre.\nColor: #rrggbb o red, orange, green, teal, blue, purple, pink.\nSaltos de línea: \\n\nCampos vacíos: ${p} Alex|hola||`
+            `Escribe el nombre del participante y el mensaje, o adjunta una imagen.\n\n*Ejemplos:*\n*${p} Alex|Hola a todos*\n*${p} Alex|Texto de la imagen|12:46*\n\n*Formato:* nombre|texto|hora|avatar|color\nEnvía o responde a una imagen o sticker. El texto es el pie de foto (no se usa para stickers).\nHora vacía: hora actual (WIB).\n*Avatar:* URL de la foto o inicial del nombre.\n*Color:* #rrggbb o red, orange, green, teal, blue, purple, pink.\n*Saltos de línea:* \\n\n*Campos vacíos:* *${p} Alex|hola||*`
         )
     }
 
@@ -813,7 +813,7 @@ export default {
     } catch (error) {
         console.error('[IQCGRUP]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

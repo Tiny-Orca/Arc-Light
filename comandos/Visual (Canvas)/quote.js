@@ -394,17 +394,17 @@ export default {
   name: 'quote',
   aliases: [],
   description: 'Genera una cita con texto resaltado.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Espera a que termine el proceso anterior.')
+        return say('Espera a que termine el proceso anterior.')
     }
 
     let raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
@@ -414,7 +414,7 @@ export default {
     const p = `${usedPrefix || '.'}${command || 'quote'}`
     if (!raw) {
         return say(
-            `Ejemplo:\n${p} [m]Cada día es una oportunidad.[/m] [i]Sigue adelante.[/i]\n\n` +
+            `Escribe una frase y usa las etiquetas si deseas resaltar partes del texto.\n\n*Ejemplo:*\n*${p} [m]Cada día es una oportunidad.[/m] [i]Sigue adelante.[/i]*\n\n` +
                 `• [m]texto[/m] = resaltado rojo\n• [i]texto[/i] = resaltado verde\n• Sin etiqueta o [h]texto[/h] = negro sin resaltado\n• Puedes combinar etiquetas\n• Enter o // = salto de línea; --izquierda = alineación a la izquierda`
         )
     }
@@ -433,7 +433,7 @@ export default {
     } catch (error) {
         console.error('[QUOTE]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

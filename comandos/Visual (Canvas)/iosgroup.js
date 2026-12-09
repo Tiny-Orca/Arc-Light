@@ -529,17 +529,17 @@ export default {
   name: 'iosgroup',
   aliases: [],
   description: 'Genera una vista de grupo de WhatsApp en iOS.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Espera a que termine el proceso anterior.')
+        return say('Espera a que termine el proceso anterior.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -550,7 +550,7 @@ export default {
     const bio = parts.slice(2).join('|').trim()
 
     const p = `${usedPrefix || '.'}${command || 'iosgroup'}`
-    if (!name) return say(`Ejemplo:\n${p} nombre del grupo|cantidad de miembros|descripción\nEnvía o responde a una foto para el grupo.`)
+    if (!name) return say(`Escribe el nombre del grupo. Puedes incluir la cantidad de miembros y una descripción.\n\n*Formato:*\n*${p} nombre del grupo|cantidad de miembros|descripción*\nEnvía o responde a una foto para el grupo.`)
     if (name.length > MAX_NAME) {
         await react(bot, chat, m.raw.key, '❌')
         return say(`El nombre del grupo admite hasta ${MAX_NAME} caracteres.`)
@@ -571,7 +571,7 @@ export default {
     } catch (error) {
         console.error('[GRUPIP]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

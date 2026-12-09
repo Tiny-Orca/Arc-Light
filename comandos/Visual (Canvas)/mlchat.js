@@ -579,24 +579,24 @@ export default {
   name: 'mlchat',
   aliases: [],
   description: 'Genera una imagen de chat de Mobile Legends.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     const raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
     const p = `${usedPrefix || '.'}${command || 'mlchat'}`
 
     if (!raw) {
-        return say(`Formato: ${p} etiqueta|nombre|mensaje1|mensaje2|...\nEjemplo: ${p} DC|Alex|Buena partida|Hasta luego\n\nLa etiqueta puede quedar vacía: ${p} |nombre|mensaje\nMáximo ${MAX_MSG} mensajes.\nRango opcional después del nombre: imo o glory.\nEjemplo: ${p} ND|Alex|glory|mensaje1|mensaje2\nOpcional: envía o responde a una foto para el avatar.`)
+        return say(`Indica el nombre del jugador y los mensajes de la conversación.\n\n*Formato:* *${p} etiqueta|nombre|mensaje1|mensaje2|...*\n*Ejemplo:* *${p} DC|Alex|Buena partida|Hasta luego*\n\nLa etiqueta puede quedar vacía: *${p} |nombre|mensaje*\nMáximo ${MAX_MSG} mensajes.\nRango opcional después del nombre: imo o glory.\n*Ejemplo:* *${p} ND|Alex|glory|mensaje1|mensaje2*\n*Opcional:* envía o responde a una foto para el avatar.`)
     }
 
     const segs = raw.split('|')
@@ -623,11 +623,11 @@ export default {
 
     if (!name) {
         await react(bot, chat, m.raw.key, '❌')
-        return say(`El nombre no puede estar vacío.\nFormato: ${p} etiqueta|nombre|mensaje`)
+        return say(`El nombre no puede estar vacío.\n*Formato:* *${p} etiqueta|nombre|mensaje*`)
     }
     if (!messages.length) {
         await react(bot, chat, m.raw.key, '❌')
-        return say(`El mensaje no puede estar vacío.\nFormato: ${p} etiqueta|nombre|mensaje1|mensaje2`)
+        return say(`El mensaje no puede estar vacío.\n*Formato:* *${p} etiqueta|nombre|mensaje1|mensaje2*`)
     }
 
     active.add(key)
@@ -642,7 +642,7 @@ export default {
     } catch (error) {
         console.error('[CHATML]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }

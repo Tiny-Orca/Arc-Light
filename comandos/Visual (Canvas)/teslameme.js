@@ -264,19 +264,19 @@ export default {
   name: 'teslameme',
   aliases: [],
   description: 'Genera un meme de Tesla con texto personalizado.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const p = `${usedPrefix || '.'}${command || 'teslameme'}`
 
     let input = normalize(text ?? (Array.isArray(args) ? args.join(' ') : ''))
     if (!input) input = normalize(m.quoted?.body ?? m.quoted?.msg?.text ?? m.quoted?.msg?.caption ?? '')
 
     if (!input) {
-        return say(`Introduce el texto.\n\nEjemplo: ${p} No estoy seguro\n\nTambién puedes responder a un mensaje con ${p}.`)
+        return say(`Introduce el texto.\n\n*Ejemplo:* *${p} No estoy seguro*\n\nTambién puedes responder a un mensaje con *${p}*.`)
     }
 
     input = Array.from(input).slice(0, MAX_CHARS).join('')
@@ -289,7 +289,7 @@ export default {
     } catch (error) {
         console.error('[MEMETESLA]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     }
   }
 }

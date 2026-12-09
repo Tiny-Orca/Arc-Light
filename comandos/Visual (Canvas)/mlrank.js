@@ -279,17 +279,17 @@ export default {
   name: 'mlrank',
   aliases: [],
   description: 'Genera una clasificación global de Mobile Legends.',
-  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText, personality }) {
     const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
       ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
       : commandText ?? args?.join(' ') ?? ''
     const chat = m.chat || m.raw.key?.remoteJid
-    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
+    const say = t => bot.send(chat, { text: `> ${personality.emoji('🌳')} ${t}` }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
         await react(bot, chat, m.raw.key, '⏳')
-        return say('⏳ Tu solicitud anterior sigue en proceso.')
+        return say('Tu solicitud anterior sigue en proceso.')
     }
 
     const raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
@@ -297,14 +297,14 @@ export default {
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
 
     if (!source) {
-        return say(`Envía o responde a una foto del héroe con:\n${p} nombre|puesto global|+puntos|partidas|+puntos2|partidas2\nEjemplo: ${p} Nolan|1|1638|186|325|19\n\nSolo el nombre es obligatorio; los demás valores se generan al azar si están vacíos.`)
+        return say(`Envía o responde a una foto del héroe con:\n*${p} nombre|puesto global|+puntos|partidas|+puntos2|partidas2*\n*Ejemplo:* *${p} Nolan|1|1638|186|325|19*\n\nSolo el nombre es obligatorio; los demás valores se generan al azar si están vacíos.`)
     }
 
     const parts = raw ? raw.split('|').map(s => s.trim()) : []
     const name = parts[0]
     if (!name) {
         await react(bot, chat, m.raw.key, '❌')
-        return say(`El nombre es obligatorio.\nEjemplo: ${p} Nolan|1|1638|186|325|19`)
+        return say(`El nombre es obligatorio.\n*Ejemplo:* *${p} Nolan|1|1638|186|325|19*`)
     }
     if (name.length > 24) {
         await react(bot, chat, m.raw.key, '❌')
@@ -346,7 +346,7 @@ export default {
     } catch (error) {
         console.error('[GLOBALML]', error)
         await react(bot, chat, m.raw.key, '❌')
-        await say(`❌ Error: ${error.message}`)
+        await say(`Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
