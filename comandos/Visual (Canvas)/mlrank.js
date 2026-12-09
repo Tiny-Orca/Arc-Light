@@ -26,10 +26,10 @@ const MATCH_COLOR = 'rgb(241,254,255)'
 const active = new Set()
 const imgCache = new Map()
 
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1))
@@ -70,14 +70,14 @@ function isImage(msg) {
     return mime.startsWith('image/') || msg.type === 'imageMessage' || Boolean(msg.message?.imageMessage)
 }
 
-async function getPhoto(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+async function getPhoto(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     let buffer
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
     if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-    if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     return Buffer.from(buffer)
 }
 
@@ -223,7 +223,7 @@ async function render({ photo, name, rank, left, right }) {
         fetchImg(LOGO_GLOBAL),
         loadFont()
     ])
-    if (!hero.width || !hero.height || hero.width * hero.height > 25000000) throw new Error('Dimensiones de la imagen no válidas.')
+    if (!hero.width || !hero.height || hero.width * hero.height > 25000000) throw new Error('Dimensiones de imagen no válidas.')
 
     const k = bg.width / REF_W
     const canvas = createCanvas(bg.width * SCALE, bg.height * SCALE)
@@ -275,23 +275,21 @@ async function render({ photo, name, rank, left, right }) {
     return canvas.encode('png')
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'mlrank',
+  aliases: [],
+  description: 'Genera una clasificación global de Mobile Legends.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Tu solicitud anterior sigue en proceso.')
     }
 
     const raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
@@ -299,17 +297,17 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
 
     if (!source) {
-        return say(`Envía o responde a una foto del héroe.\nUso: ${p} nombre|posición|puntos|partidas|puntos2|partidas2\nSolo el nombre es obligatorio; los demás campos son aleatorios si se omiten.`)
+        return say(`Envía o responde a una foto del héroe con:\n${p} nombre|puesto global|+puntos|partidas|+puntos2|partidas2\nEjemplo: ${p} Nolan|1|1638|186|325|19\n\nSolo el nombre es obligatorio; los demás valores se generan al azar si están vacíos.`)
     }
 
     const parts = raw ? raw.split('|').map(s => s.trim()) : []
     const name = parts[0]
     if (!name) {
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         return say(`El nombre es obligatorio.\nEjemplo: ${p} Nolan|1|1638|186|325|19`)
     }
     if (name.length > 24) {
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         return say('El nombre admite hasta 24 caracteres.')
     }
 
@@ -324,15 +322,15 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         const max = i === 1 ? 9999 : 99999
         const min = i === 1 ? 1 : 0
         if (!Number.isInteger(n) || n < min || n > max) {
-            await react(bot, chat, m.raw?.key, '❌')
-            return say(i === 1 ? 'La posición global debe ser un entero entre 1 y 9999.' : 'Los puntos y partidas deben ser enteros entre 0 y 99999.')
+            await react(bot, chat, m.raw.key, '❌')
+            return say(i === 1 ? 'El puesto global debe ser un entero entre 1 y 9999.' : 'Los puntos y las partidas deben ser enteros entre 0 y 99999.')
         }
         nums.push(n)
     }
     const [rank, p1, m1, p2, m2] = nums
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const photo = await getPhoto(bot, source)
@@ -343,21 +341,14 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
             left: { points: p1, matches: m1 },
             right: { points: p2, matches: m2 }
         })
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[GLOBALML]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "mlrank",
-    aliases: [],
-    description: "Genera una clasificación de Mobile Legends.",
-    category: "maker",
-    execute: handler
-};

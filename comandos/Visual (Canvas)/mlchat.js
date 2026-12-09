@@ -53,7 +53,7 @@ async function loadBorder(id) {
                 }
             }
         }
-        if (x1 < x0 || y1 < y0) throw new Error('Borde vacío')
+        if (x1 < x0 || y1 < y0) throw new Error('borde vacío')
         img = { img: raw, sx: x0, sy: y0, sw: x1 - x0 + 1, sh: y1 - y0 + 1 }
     } catch {}
     borderCache.set(id, img)
@@ -74,10 +74,10 @@ async function loadRank(name) {
     return img || null
 }
 
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 function tokenize(text, limit = Infinity) {
@@ -185,14 +185,14 @@ function isImage(msg) {
     return mime.startsWith('image/') || msg.type === 'imageMessage' || Boolean(msg.message?.imageMessage)
 }
 
-async function getPhoto(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+async function getPhoto(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     let buffer
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
     if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-    if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     return Buffer.from(buffer)
 }
 
@@ -379,7 +379,7 @@ function drawTopBar(ctx) {
     ctx.font = `700 38px ${FONT}`
     ctx.fillStyle = '#cfe6fb'
     ctx.textAlign = 'center'
-    ctx.fillText('Friends', 327, 57)
+    ctx.fillText('Teman', 327, 57)
 }
 
 function drawBanner(ctx) {
@@ -399,8 +399,8 @@ function drawBanner(ctx) {
     ctx.fillStyle = '#ffffff'
     ctx.textAlign = 'left'
     ctx.textBaseline = 'alphabetic'
-    ctx.fillText('Follow each other to play together.', 127, 962)
-    ctx.fillText('Follow back', 297, 1000)
+    ctx.fillText('Setelah saling mengikuti, kamu bisa m', 127, 962)
+    ctx.fillText('bertarung bersama. Ikuti se', 297, 1000)
 
     const bg = ctx.createLinearGradient(0, 1049, 0, 1113)
     bg.addColorStop(0, '#4aa0e6')
@@ -413,7 +413,7 @@ function drawBanner(ctx) {
     ctx.fillStyle = '#fff'
     ctx.textAlign = 'center'
     ctx.font = `400 35px ${FONT}`
-    ctx.fillText('Hide', 413, 1093)
+    ctx.fillText('Sembunyikan', 413, 1093)
 
     const gg = ctx.createLinearGradient(0, 1049, 0, 1113)
     gg.addColorStop(0, '#e9cf8f')
@@ -464,7 +464,7 @@ function drawBottomBar(ctx) {
     ctx.fillStyle = '#d6ecff'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'alphabetic'
-    ctx.fillText('Send', 373, 1252)
+    ctx.fillText('Kirim', 373, 1252)
 
     const gg = ctx.createRadialGradient(612, 1239, 6, 612, 1239, 40)
     gg.addColorStop(0, '#6a3fa6')
@@ -495,7 +495,7 @@ async function render({ tag, name, messages, photo, rank, border }) {
     const rankBlend = rank ? RANKS[rank].blend : false
     const avatar = photo ? await loadImage(photo) : null
     if (avatar && (!avatar.width || !avatar.height || avatar.width * avatar.height > 25000000)) {
-        throw new Error('Dimensiones de la imagen no válidas.')
+        throw new Error('Dimensiones de imagen no válidas.')
     }
     const flag = await loadFlag()
 
@@ -575,30 +575,28 @@ async function render({ tag, name, messages, photo, rank, border }) {
     return canvas.encode('png')
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'mlchat',
+  aliases: [],
+  description: 'Genera una imagen de chat de Mobile Legends.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Tu solicitud anterior sigue en proceso.')
     }
 
     const raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
     const p = `${usedPrefix || '.'}${command || 'mlchat'}`
 
     if (!raw) {
-        return say(`Uso: ${p} equipo|nombre|mensaje1|mensaje2\nEquipo y rango opcionales (imo o glory después del nombre). Hasta ${MAX_MSG} mensajes. Envía o responde a una foto para el avatar.`)
+        return say(`Formato: ${p} etiqueta|nombre|mensaje1|mensaje2|...\nEjemplo: ${p} DC|Alex|Buena partida|Hasta luego\n\nLa etiqueta puede quedar vacía: ${p} |nombre|mensaje\nMáximo ${MAX_MSG} mensajes.\nRango opcional después del nombre: imo o glory.\nEjemplo: ${p} ND|Alex|glory|mensaje1|mensaje2\nOpcional: envía o responde a una foto para el avatar.`)
     }
 
     const segs = raw.split('|')
@@ -624,36 +622,29 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         .slice(0, MAX_MSG)
 
     if (!name) {
-        await react(bot, chat, m.raw?.key, '❌')
-        return say(`El nombre es obligatorio.\nUso: ${p} equipo|nombre|mensaje`)
+        await react(bot, chat, m.raw.key, '❌')
+        return say(`El nombre no puede estar vacío.\nFormato: ${p} etiqueta|nombre|mensaje`)
     }
     if (!messages.length) {
-        await react(bot, chat, m.raw?.key, '❌')
-        return say(`El mensaje es obligatorio.\nUso: ${p} equipo|nombre|mensaje1|mensaje2`)
+        await react(bot, chat, m.raw.key, '❌')
+        return say(`El mensaje no puede estar vacío.\nFormato: ${p} etiqueta|nombre|mensaje1|mensaje2`)
     }
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
         const photo = source ? await getPhoto(bot, source) : null
         const image = await render({ tag, name, messages, photo, rank, border })
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[CHATML]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "mlchat",
-    aliases: [],
-    description: "Genera una conversación de Mobile Legends.",
-    category: "maker",
-    execute: handler
-};

@@ -25,7 +25,7 @@ let fontPromise = null
 
 const react = async (bot, chat, key, text) => {
     try {
-        await bot.sendMessage(chat, { react: { text, key } })
+        await bot.send(chat, { react: { text, key } })
     } catch {}
 }
 
@@ -45,7 +45,7 @@ function loadFont() {
             })
             .catch(error => {
                 fontPromise = null
-                console.error('[MEMETESLA] No se pudo cargar la fuente; se usa una alternativa:', error.message)
+                console.error('[MEMETESLA] No se pudo cargar la fuente; se usará la alternativa:', error.message)
             })
     }
     return fontPromise
@@ -58,7 +58,7 @@ async function loadAssets() {
             .then(buffer => loadImage(buffer))
             .catch(error => {
                 assetsPromise = null
-                throw new Error(`No se pudo cargar la imagen base: ${error.message}`)
+                throw new Error(`No se pudo cargar la foto base: ${error.message}`)
             })
     }
     return assetsPromise
@@ -151,7 +151,7 @@ function downloadFile(rawUrl, redirects = 3, onlyImage = true) {
             }
             if (Number(headers['content-length'] || 0) > IMG_MAX_BYTES) {
                 res.resume()
-                return finish(reject, new Error('El archivo no debe superar 10 MB.'))
+                return finish(reject, new Error('El archivo no puede superar los 10 MB.'))
             }
 
             const chunks = []
@@ -159,7 +159,7 @@ function downloadFile(rawUrl, redirects = 3, onlyImage = true) {
             res.on('data', chunk => {
                 size += chunk.length
                 if (size > IMG_MAX_BYTES) {
-                    finish(reject, new Error('El archivo no debe superar 10 MB.'))
+                    finish(reject, new Error('El archivo no puede superar los 10 MB.'))
                     req.destroy()
                     return
                 }
@@ -170,7 +170,7 @@ function downloadFile(rawUrl, redirects = 3, onlyImage = true) {
         })
 
         const timer = setTimeout(() => {
-            finish(reject, new Error('Tiempo de descarga agotado.'))
+            finish(reject, new Error('Download timeout.'))
             req.destroy()
         }, IMG_TIMEOUT)
 
@@ -232,7 +232,7 @@ function layout(ctx, quote, H) {
 async function render(text) {
     const base = await loadAssets()
     if (!base.width || !base.height || base.width * base.height > 25000000) {
-        throw new Error('Dimensiones de la imagen base no válidas.')
+        throw new Error('Dimensiones de foto base no válidas.')
     }
 
     const H = Math.round((W * base.height) / base.width)
@@ -260,45 +260,36 @@ async function render(text) {
     return canvas.encode('png')
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'teslameme',
+  aliases: [],
+  description: 'Genera un meme de Tesla con texto personalizado.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const p = `${usedPrefix || '.'}${command || 'teslameme'}`
 
     let input = normalize(text ?? (Array.isArray(args) ? args.join(' ') : ''))
     if (!input) input = normalize(m.quoted?.body ?? m.quoted?.msg?.text ?? m.quoted?.msg?.caption ?? '')
 
     if (!input) {
-        return say(`Uso: ${p} texto (o responde a un mensaje de texto).`)
+        return say(`Introduce el texto.\n\nEjemplo: ${p} No estoy seguro\n\nTambién puedes responder a un mensaje con ${p}.`)
     }
 
     input = Array.from(input).slice(0, MAX_CHARS).join('')
 
     try {
-        await react(bot, chat, m.raw?.key, '⏳')
+        await react(bot, chat, m.raw.key, '⏳')
         const image = await render(input)
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[MEMETESLA]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     }
+  }
 }
-
-export default {
-    name: "teslameme",
-    aliases: [],
-    description: "Genera un meme de Tesla.",
-    category: "maker",
-    execute: handler
-};

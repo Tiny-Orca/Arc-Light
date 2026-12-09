@@ -4,15 +4,16 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
+const state = {}
+
+export default {
+  name: 'musicvideo',
+  aliases: ["musicimage"],
+  description: 'Genera un póster musical animado con audio.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
     const { createCanvas, loadImage, GlobalFonts } = await import('@napi-rs/canvas')
     const { default: axios } = await import('axios')
     const { default: FormData } = await import('form-data')
@@ -144,21 +145,21 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         return ((h ^ (h >>> 16)) >>> 0) / 4294967296
     }
 
-    const active = (handler.active ??= new Set())
-    const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+    const active = (state.active ??= new Set())
+    const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
     const react = async (bot, chat, key, text) => {
-        try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+        try { await bot.send(chat, { react: { text, key } }) } catch {}
     }
 
     async function resolveFfmpeg() {
-        if (handler.ffmpegBin) return handler.ffmpegBin
-        if (process.env.FFMPEG_PATH) return (handler.ffmpegBin = process.env.FFMPEG_PATH)
+        if (state.ffmpegBin) return state.ffmpegBin
+        if (process.env.FFMPEG_PATH) return (state.ffmpegBin = process.env.FFMPEG_PATH)
         try {
             const mod = await import('ffmpeg-static')
-            if (mod?.default) return (handler.ffmpegBin = mod.default)
+            if (mod?.default) return (state.ffmpegBin = mod.default)
         } catch {}
-        return (handler.ffmpegBin = 'ffmpeg')
+        return (state.ffmpegBin = 'ffmpeg')
     }
 
     async function grab(url, ms = 12000, init = {}) {
@@ -178,13 +179,13 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     }
 
     function loadFonts() {
-        if (!handler.fontReady) {
-            handler.fontReady = Promise.all([loadFamily(REG_URLS, REG), loadFamily(BOLD_URLS, BOLD)]).catch(e => {
-                handler.fontReady = null
+        if (!state.fontReady) {
+            state.fontReady = Promise.all([loadFamily(REG_URLS, REG), loadFamily(BOLD_URLS, BOLD)]).catch(e => {
+                state.fontReady = null
                 throw e
             })
         }
-        return handler.fontReady
+        return state.fontReady
     }
 
     function isImage(msg) {
@@ -193,14 +194,14 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         return mime.startsWith('image/') || msg.type === 'imageMessage' || Boolean(msg.message?.imageMessage)
     }
 
-    async function getPhoto(sock, msg) {
-        if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    async function getPhoto(bot, msg) {
+        if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
         let buffer
         if (typeof msg.download === 'function') buffer = await msg.download()
-        else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-        else throw new Error('La descarga de imágenes no está disponible.')
+        else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+        else throw new Error('El bot no dispone de una función para descargar imágenes.')
         if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-        if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+        if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
         return Buffer.from(buffer)
     }
 
@@ -2560,7 +2561,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         let person = null
         if (photo) {
             const img = await loadImage(photo).catch(() => { throw new Error('Foto no válida.') })
-            if (!img.width || !img.height || img.width * img.height > 25000000) throw new Error('Dimensiones de la imagen no válidas.')
+            if (!img.width || !img.height || img.width * img.height > 25000000) throw new Error('Dimensiones de imagen no válidas.')
             if (hasAlpha(img)) person = img
             else {
                 bg = img
@@ -2623,7 +2624,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
             try {
                 rimLight(pen, layer, glowOf(quads, colors), scene, isMusicBg, false)
             } catch (e) {
-                console.error('[POSTERMUSIC] iluminación de borde omitida:', e.message)
+                console.error('[POSTERMUSIC] rim light dilewati:', e.message)
             }
             personShadow(ctx, layer, quads, scene)
             ctx.drawImage(layer, 0, 0)
@@ -2632,7 +2633,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         try {
             finish(canvas, scene, isMusicBg, heroPalette)
         } catch (e) {
-            console.error('[POSTERMUSIC] acabado omitido:', e.message)
+            console.error('[POSTERMUSIC] finish dilewati:', e.message)
         }
 
         return { buffer: await canvas.encode('jpeg', 94), tracks }
@@ -2654,7 +2655,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         let person = null
         if (photo) {
             const img = await loadImage(photo).catch(() => { throw new Error('Foto no válida.') })
-            if (!img.width || !img.height || img.width * img.height > 25000000) throw new Error('Dimensiones de la imagen no válidas.')
+            if (!img.width || !img.height || img.width * img.height > 25000000) throw new Error('Dimensiones de imagen no válidas.')
             if (hasAlpha(img)) person = img
             else {
                 bg = img
@@ -2710,7 +2711,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
             try {
                 subjectRimPulse = rimLight(pen, subjectCanvas, glowOf(quads, colors), scene, isMusicBg, true)
             } catch (e) {
-                console.error('[POSTERMUSIC] iluminación de borde omitida:', e.message)
+                console.error('[POSTERMUSIC] rim light dilewati:', e.message)
             }
             subjectShadowMask = buildPersonShadowMask(subjectCanvas, scene)
         }
@@ -2798,7 +2799,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
 
             const ffDone = new Promise((resolve, reject) => {
                 ff.on('error', err => {
-                    if (err.code === 'ENOENT') reject(new Error('No se encontró FFmpeg. Instálalo primero.'))
+                    if (err.code === 'ENOENT') reject(new Error('FFmpeg no está instalado en el servidor. Instálalo primero.'))
                     else reject(err)
                 })
                 ff.on('close', code => {
@@ -2983,10 +2984,10 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         }
     }
 
-    const prefix = actualPrefix
-    const usedCmd = invoked || arcCommand || 'musicvideo'
-    const forceStatic = usedCmd === 'musichd'
-    let raw = rawInput
+    const prefix = usedPrefix || '.'
+    const usedCmd = (m.body || '').slice(prefix.length).trim().split(/\s+/)[0].toLowerCase() || command
+    const forceStatic = usedCmd === 'musicimage'
+    let raw = text.trim()
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
     if (!raw && m.quoted && !source) raw = (m.quoted.body || '').trim()
 
@@ -3059,35 +3060,43 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     const finalQueries = queries.slice(0, MAX_SONGS)
     const p = `${prefix}${usedCmd}`
     const usage =
-        `Uso: ${p} [duración] [#audio] canción1 | canción2 | canción3 | canción4\n` +
-        `Video: ${MIN_DURATION}–${MAX_DURATION}s (predeterminado ${DEFAULT_DURATION}s). #2 selecciona la segunda canción como audio.\n` +
-        `Imagen HD: ${prefix}musichd canción1 | canción2, o ${p} image | canción1 | canción2.\n` +
-        `Introduce los títulos con sus artistas; foto o documento PNG transparente opcional.`
+        `🎬 *Póster musical animado*\n` +
+        `Envía o responde a una foto con:\n` +
+        `• Video (predeterminado ${DEFAULT_DURATION}s, ${MIN_DURATION}–${MAX_DURATION}s):\n` +
+        `  ${p} canción1 | canción2 | canción3 | canción4\n` +
+        `  ${p} 15s | Yellow Coldplay | Clocks Coldplay\n` +
+        `• Selecciona el audio (predeterminado: canción 1):\n` +
+        `  ${p} 18s #2 | canción1 | canción2 | canción3 | canción4\n` +
+        `• Póster estático HD:\n` +
+        `  ${prefix}musicimage canción1 | canción2 | canción3 | canción4\n` +
+        `  o ${p} foto | canción1 | canción2\n\n` +
+        `Introduce de 1 a 4 canciones separadas por |. Escribe título y artista para obtener portada, duración y audio correctos.\n` +
+        `La persona se recorta automáticamente y aparece frente a las tarjetas (también admite PNG transparente como documento).`
 
-    const chat = m.chat || m.raw?.key?.remoteJid
+    const chat = m.chat || m.raw.key?.remoteJid
     const say = t => m.reply(t)
     const key = keyOf(m)
 
     if (durationErr !== null) {
-        return say(`⏱️ La duración debe ser de ${MIN_DURATION} a ${MAX_DURATION}s (recibido: ${durationErr}s).\nEjemplo: ${p} 15s | canción1 | canción2`)
+        return say(`⏱️ La duración del video debe estar entre *${MIN_DURATION} segundos* y *${MAX_DURATION} segundos* (ingresaste ${durationErr}s).\nEjemplo: ${p} 15s | canción1 | canción2`)
     }
 
     if (!finalQueries.length) return say(usage)
 
     if (active.has(key)) {
-        await react(sock, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Tu solicitud anterior sigue en proceso.')
     }
 
     active.add(key)
-    await react(sock, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
-        const photo = source ? await getPhoto(sock, source) : null
+        const photo = source ? await getPhoto(bot, source) : null
 
         if (mode === 'image') {
             const { buffer } = await renderStatic({ queries: finalQueries, photo })
-            await sock.sendMessage(chat, { image: buffer, mimetype: 'image/jpeg' }, { quoted: m.raw })
+            await bot.send(chat, { image: buffer, mimetype: 'image/jpeg' }, { quoted: m.raw })
         } else {
             const { buffer, audioTrack } = await renderVideo({
                 queries: finalQueries,
@@ -3098,23 +3107,16 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
             const caption = audioTrack
                 ? `🎵 ${audioTrack.title} — ${audioTrack.artist} (${duration}s)`
                 : `🎬 Poster Music (${duration}s)`
-            await sock.sendMessage(chat, { video: buffer, mimetype: 'video/mp4', caption }, { quoted: m.raw })
+            await bot.send(chat, { video: buffer, mimetype: 'video/mp4', caption }, { quoted: m.raw })
         }
 
-        await react(sock, chat, m.raw?.key, '✅')
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[POSTERMUSIC]', error)
-        await react(sock, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "musicvideo",
-    aliases: ["musichd"],
-    description: "Genera un póster musical animado o una imagen HD.",
-    category: "maker",
-    execute: handler
-};

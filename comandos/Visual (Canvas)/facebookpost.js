@@ -43,7 +43,7 @@ async function loadFonts() {
     );
 }
 
-let fontsReady;
+const fontsReady = loadFonts();
 
 const EMOJI_DIR = path.join(FONT_DIR, "emoji-fb");
 const EMOJI_SIZE = 30;
@@ -754,17 +754,16 @@ async function renderFakeFacebook({ name, time, caption, images, reactions, reac
     return Buffer.from(await canvas.encode("png"));
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, text, usedPrefix, command } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
+export default {
+  name: 'facebookpost',
+  aliases: [],
+  description: 'Genera una publicación simulada de Facebook.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
     const react = emoji =>
-        sock.sendMessage(m.chat, { react: { text: emoji, key: m.raw?.key } }).catch(() => {});
+        bot.send(m.chat, { react: { text: emoji, key: m.raw.key } }).catch(() => {});
 
     const p = usedPrefix || ".";
     const cmd = command || "facebookpost";
@@ -772,7 +771,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     await react("🕕");
 
     try {
-        await (fontsReady ??= loadFonts());
+        await fontsReady;
 
         const quotedImg = await getImage(m.quoted);
         const currentImg = await getImage(m);
@@ -784,7 +783,14 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
             await react("❌");
 
             return m.reply(
-                `Uso: ${p}${cmd} nombre|hora|texto|reacciones|compartidos\nOpcional: hasta 2 fotos (primero la citada), grupo como Nombre ▶ Grupo. Hora y reacciones automáticas si se omiten. Ejemplo: 890 like love haha (hasta 3 tipos). Usa \\n para saltos de línea.`
+                `𖹭 Publicación de Facebook\n\n` +
+                    `Formato:\n${p}${cmd} nombre|hora|texto|reacciones|compartidos\n\n` +
+                    `• Fotos: envía o responde a una imagen (máximo 2, primero la citada).\n` +
+                    `• Grupo: Nombre ▶ Grupo\n` +
+                    `• Hora vacía = automática.\n` +
+                    `• Reacciones vacías = aleatorias; puedes elegir hasta 3 tipos: like love haha wow sad angry.\n` +
+                    `• Saltos de línea: \\n\n` +
+                    `Ejemplo:\n${p}${cmd} Alex ▶ Amigos|Wednesday at 08.01|Hola a todos|890 like haha angry|1143`
             );
         }
 
@@ -814,7 +820,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
             shared
         });
 
-        await sock.sendMessage(
+        await bot.send(
             m.chat,
             {
                 image: result,
@@ -825,18 +831,11 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
 
         await react("✅");
     } catch (error) {
-        console.error("Error al generar la publicación de Facebook:", error);
+        console.error("Error de Facebook:", error);
 
         await react("❌");
 
-        await m.reply(`Error al generar la publicación de Facebook\n\n${error.message || "No se pudo generar la publicación de Facebook."}`);
+        await m.reply(`Error de Facebook\n\n${error.message || "No se pudo generar la publicación."}`);
     }
-};
-
-export default {
-    name: "facebookpost",
-    aliases: ["fbpost"],
-    description: "Genera una maqueta de publicación de Facebook.",
-    category: "maker",
-    execute: handler
-};
+  }
+}

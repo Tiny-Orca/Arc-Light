@@ -42,10 +42,10 @@ const TAGS = {
 }
 
 const active = new Set()
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -390,23 +390,21 @@ async function render({ text, justify }) {
     return canvas.encode('png')
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'quote',
+  aliases: [],
+  description: 'Genera una cita con texto resaltado.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Espera a que termine el proceso anterior.')
     }
 
     let raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
@@ -416,34 +414,28 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     const p = `${usedPrefix || '.'}${command || 'quote'}`
     if (!raw) {
         return say(
-            `Uso: ${p} [red]texto[/red] [green]texto[/green]\nResaltado rojo o verde; black o sin etiqueta para texto normal. Usa Enter o // para saltos de línea, --left para alinear a la izquierda.`
+            `Ejemplo:\n${p} [m]Cada día es una oportunidad.[/m] [i]Sigue adelante.[/i]\n\n` +
+                `• [m]texto[/m] = resaltado rojo\n• [i]texto[/i] = resaltado verde\n• Sin etiqueta o [h]texto[/h] = negro sin resaltado\n• Puedes combinar etiquetas\n• Enter o // = salto de línea; --izquierda = alineación a la izquierda`
         )
     }
     if (raw.length > MAX_TEXT) {
-        await react(bot, chat, m.raw?.key, '❌')
-        return say(`El texto admite hasta ${MAX_TEXT} caracteres.`)
+        await react(bot, chat, m.raw.key, '❌')
+        return say(`Máximo ${MAX_TEXT} caracteres.`)
     }
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
-        const image = await render({ text: raw, justify: !flags.has('kiri') && !flags.has('left') })
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        const image = await render({ text: raw, justify: !flags.has('kiri') && !flags.has('izquierda') })
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[QUOTE]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "quote",
-    aliases: [],
-    description: "Genera una cita tipográfica con resaltado.",
-    category: "maker",
-    execute: handler
-};

@@ -139,10 +139,10 @@ const BLOCKED = /^(localhost|.*\.local|.*\.internal|0\.0\.0\.0|127\.|10\.|192\.1
 const OFF = /^(off|-|0|no|tidak|mati|hide)$/i
 
 const active = new Set()
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -527,14 +527,14 @@ async function render({ cfg, media, sticker }) {
     await loadFonts()
 
     if (cfg.name.length > MAX_NAME) throw new Error(`El nombre admite hasta ${MAX_NAME} caracteres.`)
-    if (cfg.text.length > MAX_TEXT) throw new Error(`El texto admite hasta ${MAX_TEXT} caracteres.`)
+    if (cfg.text.length > MAX_TEXT) throw new Error(`Máximo ${MAX_TEXT} caracteres.`)
 
     let pic = null
     if (media) {
         pic = await loadImage(media).catch(() => {
             throw new Error('Imagen no válida.')
         })
-        if (!pic.width || !pic.height || pic.width * pic.height > 25000000) throw new Error('Dimensiones de la imagen no válidas.')
+        if (!pic.width || !pic.height || pic.width * pic.height > 25000000) throw new Error('Dimensiones de imagen no válidas.')
     }
     const av = cfg.avatar ? await loadRemote(cfg.avatar) : null
     const bgImg = background ? await getBg().then(b => loadImage(b)).catch(() => null) : null
@@ -762,34 +762,32 @@ function isVideo(msg) {
     return mime.startsWith('video/') || msg.type === 'videoMessage' || Boolean(msg.message?.videoMessage)
 }
 
-async function getMedia(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La imagen no debe superar 10 MB.')
+async function getMedia(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La imagen no puede superar los 10 MB.')
     let buffer
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
     if (!buffer?.length) throw new Error('No se pudo descargar la imagen.')
-    if (buffer.length > MAX_BYTES) throw new Error('La imagen no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La imagen no puede superar los 10 MB.')
     return Buffer.from(buffer)
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'groupchat',
+  aliases: [],
+  description: 'Genera un mensaje simulado de grupo.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Espera a que termine el proceso anterior.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -800,31 +798,24 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     if (!source && (isVideo(m) || isVideo(m.quoted))) return say('No se admiten videos ni GIF. Envía o responde a una imagen o sticker.')
     if (!cfg.name || (!source && !cfg.text)) {
         return say(
-            `Uso: ${p} nombre|texto|hora|avatar|color\nEnvía o responde a una imagen o sticker. Los stickers ignoran el texto. Hora predeterminada WIB; avatar admite URL. Color: código hex o red, orange, green, teal, blue, purple, pink. Usa \\n para saltos de línea.`
+            `Ejemplos:\n${p} Alex|Hola a todos\n${p} Alex|Texto de la imagen|12:46\n\nFormato: nombre|texto|hora|avatar|color\nEnvía o responde a una imagen o sticker. El texto es el pie de foto (no se usa para stickers).\nHora vacía: hora actual (WIB).\nAvatar: URL de la foto o inicial del nombre.\nColor: #rrggbb o red, orange, green, teal, blue, purple, pink.\nSaltos de línea: \\n\nCampos vacíos: ${p} Alex|hola||`
         )
     }
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const media = source ? await getMedia(bot, source) : null
         const image = await render({ cfg, media, sticker: isSticker(source) })
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[IQCGRUP]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "groupchat",
-    aliases: [],
-    description: "Genera una burbuja de chat grupal de iPhone.",
-    category: "maker",
-    execute: handler
-};

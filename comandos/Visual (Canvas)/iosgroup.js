@@ -91,10 +91,10 @@ const ICONS = {
 }
 
 const active = new Set()
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -392,7 +392,7 @@ async function render({ name, members, bio, photo }) {
         pic = await loadImage(photo).catch(() => {
             throw new Error('Foto no válida.')
         })
-        if (!pic.width || !pic.height || pic.width * pic.height > 25000000) throw new Error('Dimensiones de la foto no válidas.')
+        if (!pic.width || !pic.height || pic.width * pic.height > 25000000) throw new Error('Dimensiones de foto no válidas.')
     }
 
     const probe = createCanvas(8, 8).getContext('2d')
@@ -514,34 +514,32 @@ function isImage(msg) {
     )
 }
 
-async function getPhoto(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+async function getPhoto(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     let buffer
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
     if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-    if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     return Buffer.from(buffer)
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'iosgroup',
+  aliases: [],
+  description: 'Genera una vista de grupo de WhatsApp en iOS.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Espera a que termine el proceso anterior.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -552,37 +550,30 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     const bio = parts.slice(2).join('|').trim()
 
     const p = `${usedPrefix || '.'}${command || 'iosgroup'}`
-    if (!name) return say(`Uso: ${p} nombre|miembros|biografía\nEnvía o responde a una foto de grupo.`)
+    if (!name) return say(`Ejemplo:\n${p} nombre del grupo|cantidad de miembros|descripción\nEnvía o responde a una foto para el grupo.`)
     if (name.length > MAX_NAME) {
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         return say(`El nombre del grupo admite hasta ${MAX_NAME} caracteres.`)
     }
     if (bio.length > MAX_BIO) {
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         return say(`La biografía admite hasta ${MAX_BIO} caracteres.`)
     }
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const photo = source ? await getPhoto(bot, source) : null
         const image = await render({ name, members, bio, photo })
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[GRUPIP]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "iosgroup",
-    aliases: [],
-    description: "Genera una pantalla de información de grupo de WhatsApp en iOS.",
-    category: "maker",
-    execute: handler
-};

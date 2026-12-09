@@ -25,10 +25,10 @@ const TITLE_URLS = [
 const BODY_SP = 0.03
 
 const active = new Set()
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 async function grab(url) {
@@ -82,14 +82,14 @@ function isImage(msg) {
     return mime.startsWith('image/') || msg.type === 'imageMessage' || Boolean(msg.message?.imageMessage)
 }
 
-async function getPhoto(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+async function getPhoto(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     let buffer
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
     if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-    if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     return Buffer.from(buffer)
 }
 
@@ -169,7 +169,7 @@ function drawJustified(ctx, row, x, y, maxW, sp) {
 async function render({ photo, title, body, from }) {
     await loadFonts()
     const img = await loadImage(photo)
-    if (!img.width || !img.height || img.width * img.height > 25000000) throw new Error('Dimensiones de la imagen no válidas.')
+    if (!img.width || !img.height || img.width * img.height > 25000000) throw new Error('Dimensiones de imagen no válidas.')
 
     const canvas = createCanvas(W * SCALE, H * SCALE)
     const ctx = canvas.getContext('2d')
@@ -224,29 +224,27 @@ async function render({ photo, title, body, from }) {
     return canvas.encode('png')
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'photoquote',
+  aliases: [],
+  description: 'Genera una cita sobre una fotografía.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Tu solicitud anterior sigue en proceso.')
     }
 
     const raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
     const p = `${usedPrefix || '.'}${command || 'photoquote'}`
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
-    const usage = `Envía o responde a una foto.\nUso: ${p} título|texto|autor\nEl autor es opcional.`
+    const usage = `Envía o responde a una foto con:\n${p} título|texto|autor\nEjemplo: ${p} Reflexión|Cada día es una nueva oportunidad.|Alex\n\nEl autor es opcional.`
 
     if (!source) return say(usage)
 
@@ -254,31 +252,24 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     const [title, body, from = ''] = parts
     if (!title || !body) return say(usage)
     if (raw.length > MAX_CHARS) {
-        await react(bot, chat, m.raw?.key, '❌')
-        return say(`El texto admite hasta ${MAX_CHARS} caracteres.`)
+        await react(bot, chat, m.raw.key, '❌')
+        return say(`Máximo ${MAX_CHARS} caracteres.`)
     }
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const photo = await getPhoto(bot, source)
         const image = await render({ photo, title, body, from })
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[QUOTEFOTO]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "photoquote",
-    aliases: [],
-    description: "Genera una cita sobre una fotografía.",
-    category: "maker",
-    execute: handler
-};

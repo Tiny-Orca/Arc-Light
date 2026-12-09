@@ -83,8 +83,8 @@ const DESC_MAXW = 600
 const BTN_W = 120
 const BTN_H = 90
 const BTN_XS = [51, 217, 383, 549]
-const BTN_LABELS = ['Call', 'Status', 'Share', 'Search']
-const TAB_LABELS = ['Members', 'Media', 'Settings']
+const BTN_LABELS = ['Telepon', 'Status', 'Bagikan', 'Cari']
+const TAB_LABELS = ['Anggota', 'Media', 'Pengaturan']
 const TAB_STEP = 186
 const PENCIL = 22
 const PENCIL_GAP = 11
@@ -92,10 +92,10 @@ const PENCIL_GAP = 11
 const OFF = /^(off|-|0|no|tidak|mati|hide|none)$/i
 
 const active = new Set()
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -521,15 +521,15 @@ async function render({ cfg, photo }) {
         pic = await loadImage(photo).catch(() => {
             throw new Error('Foto no válida.')
         })
-        if (!pic.width || !pic.height || pic.width * pic.height > 25000000) throw new Error('Dimensiones de la foto no válidas.')
+        if (!pic.width || !pic.height || pic.width * pic.height > 25000000) throw new Error('Dimensiones de foto no válidas.')
     }
 
     const bg = await getBg().then(b => loadImage(b)).catch(() => null)
     const page = sampleBg(bg)
 
     const count = fmtCount(cfg.members)
-    const subText = `Group · ${count} members`
-    const rowText = `${count} members`
+    const subText = `Grup · ${count} anggota`
+    const rowText = `${count} anggota`
 
     await loadFallbacks([cfg.name, cfg.bio, subText].join('\n'))
 
@@ -676,34 +676,32 @@ function isImage(msg) {
     )
 }
 
-async function getPhoto(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+async function getPhoto(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     let buffer
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
     if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-    if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     return Buffer.from(buffer)
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'androidgroup',
+  aliases: [],
+  description: 'Genera una vista de grupo de WhatsApp en Android.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Espera a que termine el proceso anterior.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -713,31 +711,24 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     const p = `${usedPrefix || '.'}${command || 'androidgroup'}`
     if (!cfg.name) {
         return say(
-            `Uso: ${p} nombre|miembros|biografía|edición\nMiembros debe ser un número; biografía opcional (\\n para saltos de línea). Usa off para ocultar el icono de edición. Envía o responde a una foto de grupo; si no, se usa el icono predeterminado.`
+            `Ejemplos:\n${p} Amigos|1|Bienvenidos\n${p} Comunidad|256|Descripción del grupo\n\nFormato: nombre|miembros|descripción|lápiz\nMiembros: número.\nDescripción: opcional; usa \\n para saltos de línea.\nLápiz: off para ocultar el icono.\nPuedes dejar campos vacíos: ${p} Amigos||Bienvenidos\n\nEnvía o responde a una foto para el grupo; sin foto se usa el icono predeterminado.`
         )
     }
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const photo = source ? await getPhoto(bot, source) : null
         const image = await render({ cfg, photo })
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[GRUPWAANDRO]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "androidgroup",
-    aliases: [],
-    description: "Genera una pantalla de información de grupo de WhatsApp en Android.",
-    category: "maker",
-    execute: handler
-};

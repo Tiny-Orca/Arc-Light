@@ -141,10 +141,10 @@ const OFF = /^(off|-|0|no|tidak|mati|hide)$/i
 const BLOCKED = /^(localhost|.*\.local|.*\.internal|0\.0\.0\.0|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1?\]?$|\[?f[cd][0-9a-f]{2}:)/i
 
 const active = new Set()
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -685,7 +685,7 @@ async function render({ cfg, photo }) {
         pic = await loadImage(photo).catch(() => {
             throw new Error('Foto no válida.')
         })
-        if (!pic.width || !pic.height || pic.width * pic.height > 25000000) throw new Error('Dimensiones de la foto no válidas.')
+        if (!pic.width || !pic.height || pic.width * pic.height > 25000000) throw new Error('Dimensiones de foto no válidas.')
     }
 
     const name = (cfg.name || '').trim().replace(/\s*\n\s*/g, ' ')
@@ -759,7 +759,7 @@ async function render({ cfg, photo }) {
     if (noteLines.length > MAX_NOTE_LINES) throw new Error('La nota es demasiado larga.')
 
     const titleLines = layout(probe, labels.title, 700, fs.ttl, fs.ttl * 1.05, 380)
-    if (titleLines.length > MAX_TITLE_LINES) throw new Error('El texto de estado vacío es demasiado largo.')
+    if (titleLines.length > MAX_TITLE_LINES) throw new Error('El texto es demasiado largo.')
 
     const btnTop = bioLines.length ? BIO_BASE + (bioLines.length - 1) * BIO_LH + 31 : 262
     const btnCy = btnTop + BTN_H / 2
@@ -968,34 +968,32 @@ function isImage(msg) {
     )
 }
 
-async function getPhoto(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+async function getPhoto(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     let buffer
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
     if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-    if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     return Buffer.from(buffer)
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'tiktokprofile',
+  aliases: [],
+  description: 'Genera una vista de perfil de TikTok.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Espera a que termine el proceso anterior.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -1005,32 +1003,25 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     const p = `${usedPrefix || '.'}${command || 'tiktokprofile'}`
     if (!(cfg.name || '').trim() && !(cfg.user || '').trim()) {
         return say(
-            `Uso: ${p} nombre|usuario|seguidos|seguidores|me gusta|biografía|nota|insignia\nHistoria opcional: |Etiqueta>URLfoto. Deja vacíos los campos que no uses; usa \\n para saltos de línea. Envía o responde a una foto de perfil.`
+            `Ejemplo:\n${p} Alex|alex|10|900000|2000000|Mi biografía|Hola|13+\n\nFormato: nombre|usuario|seguidos|seguidores|me gusta|biografía|nota|insignia\nHistoria: agrega |Etiqueta>URLfoto al final.\nSaltos de línea en la biografía: \\n\nCampos vacíos: Alex|alex||||||13+\n\nEnvía o responde a una foto para el perfil.`
         )
     }
     if (!(cfg.name || '').trim()) cfg.name = cfg.user
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const photo = source ? await getPhoto(bot, source) : null
         const image = await render({ cfg, photo })
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[PROFILETIKTOK]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "tiktokprofile",
-    aliases: [],
-    description: "Genera una maqueta de perfil de TikTok.",
-    category: "maker",
-    execute: handler
-};

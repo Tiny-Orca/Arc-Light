@@ -54,7 +54,7 @@ async function downloadFont(url, alias) {
 
     if (Number(response.headers.get('content-length')) > limit) {
         await response.body?.cancel()
-        throw new Error(`${file}: la fuente supera 5 MB`)
+        throw new Error(`${file}: la fuente supera los 5 MB`)
     }
 
     const chunks = []
@@ -64,7 +64,7 @@ async function downloadFont(url, alias) {
         bytes += chunk.length
 
         if (bytes > limit) {
-            throw new Error(`${file}: la fuente supera 5 MB`)
+            throw new Error(`${file}: la fuente supera los 5 MB`)
         }
 
         chunks.push(chunk)
@@ -100,11 +100,11 @@ async function ensureTelegramFonts() {
             fontLoading = null
 
             const error = new Error(
-                'No se pudieron cargar las fuentes de GitHub. Comprueba la conexión.',
+                'No se pudo cargar la fuente de GitHub. Comprueba la conexión a Internet.',
                 { cause }
             )
 
-            error.telegramStage = 'fuente de GitHub'
+            error.telegramStage = 'font GitHub'
             throw error
         })
     }
@@ -382,7 +382,7 @@ function parseTelegramProfile(text) {
 
     if (parts.length < 5) {
         throw new Error(
-            'Introduce cinco campos: nombre|canal|usuario|cumpleaños|biografía.'
+            'Completa 5 campos: nombre|canal|usuario|cumpleaños|biografía.'
         )
     }
 
@@ -403,13 +403,13 @@ function parseTelegramProfile(text) {
 
     if (![name, channel, username, birthday, bio].every(Boolean)) {
         throw new Error(
-            'Los cinco campos son obligatorios.'
+            'Nombre, canal, usuario, cumpleaños y biografía son obligatorios.'
         )
     }
 
     if (!/^[a-zA-Z0-9_]{1,32}$/.test(username)) {
         throw new Error(
-            'El usuario admite hasta 32 letras, números o guiones bajos.'
+            'El usuario admite hasta 32 caracteres: letras, números o guion bajo.'
         )
     }
 
@@ -454,14 +454,14 @@ async function decodePhoto(buffer, required = false) {
             !img.height ||
             img.width * img.height > 25000000
         ) {
-            throw new Error('Dimensiones de la imagen no válidas.')
+            throw new Error('Dimensiones de imagen no válidas.')
         }
 
         return img
     } catch {
         if (required) {
             throw new Error(
-                'Imagen ilegible. Responde a un JPG, PNG o WebP de hasta 10 MB.'
+                'No se pudo leer la imagen. Responde a una foto JPG, PNG o WebP de hasta 10 MB.'
             )
         }
 
@@ -753,8 +753,14 @@ async function renderTelegramProfile(data, profileBuffer, channelBuffer = null) 
 
 function help(prefix, command) {
     return (
-        `Uso: ${prefix}${command} nombre|canal|usuario|cumpleaños|biografía\n` +
-        `Responde a una foto de perfil. La foto del canal utiliza tu foto de WhatsApp. Usa \\n para saltos de línea en la biografía.`
+        `📱 *GENERADOR DE PERFIL DE TELEGRAM*\n\n` +
+        `Responde a una foto con:\n` +
+        `${prefix}${command} nombre|canal|usuario|cumpleaños|biografía\n\n` +
+        `Ejemplo:\n` +
+        `${prefix}${command} Alex|Mi canal|alex|14 Dec|Música e historias.\n\n` +
+        `🖼️ Foto de perfil: imagen citada.\n` +
+        `📢 Foto del canal: tu foto de perfil de WhatsApp.\n` +
+        `📝 Usa \\n para saltos de línea en la biografía.`
     )
 }
 
@@ -782,8 +788,8 @@ function errorReport(stage, error) {
 async function channelPhoto(sock, m) {
     try {
         let sender = m.sender ||
-            m.raw?.key?.participant ||
-            m.raw?.key?.remoteJid
+            m.raw.key?.participant ||
+            m.raw.key?.remoteJid
 
         if (
             !sender ||
@@ -801,8 +807,8 @@ async function channelPhoto(sock, m) {
             if (!sender.endsWith('@lid')) return null
 
             const alternate =
-                m.raw?.key?.participantAlt ||
-                m.raw?.key?.remoteJidAlt
+                m.raw.key?.participantAlt ||
+                m.raw.key?.remoteJidAlt
 
             if (!alternate || !alternate.endsWith('@s.whatsapp.net')) {
                 return null
@@ -873,7 +879,7 @@ async function quotedPhoto(sock, quoted) {
         !mime.startsWith('image/') &&
         quoted.type !== 'imageMessage'
     ) {
-        throw new Error('Responde a una imagen, no a video, texto ni audio.')
+        throw new Error('Responde a una imagen, no a un video, texto o audio.')
     }
 
     const declaredSize = Number(
@@ -881,7 +887,7 @@ async function quotedPhoto(sock, quoted) {
     )
 
     if (declaredSize > MAX_PHOTO_BYTES) {
-        throw new Error('La foto no debe superar 10 MB.')
+        throw new Error('La foto no puede superar los 10 MB.')
     }
 
     let buffer
@@ -892,7 +898,7 @@ async function quotedPhoto(sock, quoted) {
         buffer = await sock.downloadMediaMessage(quoted)
     } else {
         throw new Error(
-            'La descarga de imágenes no está disponible.'
+            'El bot no dispone de una función para descargar imágenes.'
         )
     }
 
@@ -902,39 +908,37 @@ async function quotedPhoto(sock, quoted) {
 
     if (!Buffer.isBuffer(buffer) || !buffer.length) {
         throw new Error(
-            'No se pudo descargar la foto. Envíala nuevamente y responde a ella.'
+            'No se pudo descargar la foto. Envía la foto otra vez y responde a ella.'
         )
     }
 
     if (buffer.length > MAX_PHOTO_BYTES) {
-        throw new Error('La foto no debe superar 10 MB.')
+        throw new Error('La foto no puede superar los 10 MB.')
     }
 
     return buffer
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const socket = arcBot.sock;
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options),
-        profilePictureUrl: (...values) => socket.profilePictureUrl(...values)
-    };
-    const { sock, text, usedPrefix, command } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
+export default {
+  name: 'telegramprofile',
+  aliases: [],
+  description: 'Genera una vista de perfil de Telegram.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const sock = bot.sock
     const prefix = usedPrefix || '.'
     const cmd = command || 'telegramprofile'
     const input = (text || m.args?.join(' ') || '').trim()
-    const chat = m.chat || m.raw?.key?.remoteJid
+    const chat = m.chat || m.raw.key?.remoteJid
 
     const reply = async message => {
         if (typeof m.reply === 'function') {
             return m.reply(message)
         }
 
-        return sock.sendMessage(
+        return bot.send(
             chat,
             { text: message },
             { quoted: m.raw }
@@ -942,12 +946,12 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     }
 
     const react = async emoji => {
-        if (!m.raw?.key) return
+        if (!m.raw.key) return
 
-        await sock.sendMessage(chat, {
+        await bot.send(chat, {
             react: {
                 text: emoji,
-                key: m.raw?.key
+                key: m.raw.key
             }
         }).catch(() => {})
     }
@@ -966,12 +970,12 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         )
     }
 
-    if (!sock || typeof sock.sendMessage !== 'function') {
+    if (!sock || typeof bot.send !== 'function') {
         return reply('❌ La conexión del bot no está disponible.')
     }
 
     const sender = m.sender ||
-        m.raw?.key?.participant ||
+        m.raw.key?.participant ||
         chat
 
     if (active.has(sender)) {
@@ -979,14 +983,14 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     }
 
     if (active.size >= 3) {
-        return reply('⏳ El renderizador está ocupado. Inténtalo en breve.')
+        return reply('⏳ Hay demasiadas imágenes en proceso. Inténtalo de nuevo.')
     }
 
     active.add(sender)
 
     await react('⏳')
 
-    let stage = 'descargar foto'
+    let stage = 'descarga de foto'
 
     try {
         const profileBuffer = await quotedPhoto(sock, m.quoted)
@@ -995,7 +999,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
 
         const channelBuffer = await channelPhoto(sock, m)
 
-        stage = 'renderizar imagen'
+        stage = 'generación de imagen'
 
         const result = await renderTelegramProfile(
             data,
@@ -1003,9 +1007,9 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
             channelBuffer
         )
 
-        stage = 'enviar imagen'
+        stage = 'envío de imagen'
 
-        await sock.sendMessage(chat, {
+        await bot.send(chat, {
             image: result,
             mimetype: 'image/png',
             fileName: 'telegramprofile.png'
@@ -1025,12 +1029,5 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     } finally {
         active.delete(sender)
     }
+  }
 }
-
-export default {
-    name: "telegramprofile",
-    aliases: [],
-    description: "Genera una maqueta de perfil de Telegram.",
-    category: "canvas",
-    execute: handler
-};

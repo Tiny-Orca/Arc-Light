@@ -87,7 +87,7 @@ async function render(topBuffer, bottomBuffer) {
     const images = await Promise.all([loadImage(topBuffer), loadImage(bottomBuffer)])
 
     if (images.some(i => !i.width || !i.height || i.width * i.height > 25000000)) {
-        throw new Error('Dimensiones de la imagen no válidas.')
+        throw new Error('Dimensiones de imagen no válidas.')
     }
 
     const canvas = createCanvas(W * SCALE, H * SCALE)
@@ -120,88 +120,78 @@ function isImage(msg) {
     return mime.startsWith('image/') || msg.type === 'imageMessage' || Boolean(msg.message?.imageMessage)
 }
 
-async function getPhoto(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+async function getPhoto(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
 
     let buffer
 
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
 
     if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-    if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
 
     return Buffer.from(buffer)
 }
 
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, usedPrefix, command } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const chat = m.chat || m.raw?.key?.remoteJid
+export default {
+  name: 'discordcall',
+  aliases: [],
+  description: 'Genera una llamada de Discord con dos imágenes.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
-    const say = text => sock.sendMessage(chat, { text }, { quoted: m.raw })
+    const say = text => bot.send(chat, { text }, { quoted: m.raw })
 
-    if (!source) return say(`Envía una foto con el texto ${usedPrefix || '.'}${command || 'discordcall'}`)
+    if (!source) return say(`Envía una foto con el comando ${usedPrefix || "."}${command || "discordcall"} o responde a una foto.`)
 
     try {
-        const top = await getPhoto(sock, source)
-        const sent = await say('📷 Primera foto recibida. Responde con la segunda antes de 3 minutos.')
+        const top = await getPhoto(bot, source)
+        const sent = await say('📷 Primera foto recibida. Responde a este mensaje con la segunda foto (límite: 3 minutos).')
         const key = keyOf(m)
         const entry = { top, promptId: sent.key.id }
 
         clearTimeout(pending.get(key)?.timer)
         entry.timer = setTimeout(() => pending.delete(key), TTL)
-        entry.timer.unref?.()
         pending.set(key, entry)
     } catch (error) {
         console.error('[FAKECALLDC2]', error)
         await say(`❌ Error: ${error.message}`)
     }
-}
+  },
 
-const before = async (m, { bot: arcBot } = {}) => {
-    const sock = arcBot ? { sendMessage: (chat, payload, options) => arcBot.send(chat, payload, options) } : null
+  async before(m, extra = {}) {
+    const bot = extra.bot
     const key = keyOf(m)
     const entry = pending.get(key)
 
-    if (!sock || !entry || !isImage(m)) return false
+    if (!bot || !entry || !isImage(m)) return false
 
     const quotedId = m.quoted?.id || m.quoted?.key?.id || m.msg?.contextInfo?.stanzaId
 
     if (quotedId !== entry.promptId || active.has(key)) return false
 
-    const chat = m.chat || m.raw?.key?.remoteJid
+    const chat = m.chat || m.raw.key?.remoteJid
     active.add(key)
     clearTimeout(entry.timer)
     pending.delete(key)
 
     try {
-        const image = await render(entry.top, await getPhoto(sock, m))
-        await sock.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        const image = await render(entry.top, await getPhoto(bot, m))
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
     } catch (error) {
         console.error('[FAKECALLDC2]', error)
-        await sock.sendMessage(chat, { text: `❌ Error: ${error.message}. Vuelve a empezar con la primera foto.` }, { quoted: m.raw })
+        await bot.send(chat, { text: `❌ Error: ${error.message}. Vuelve a enviar la primera foto.` }, { quoted: m.raw })
     } finally {
         active.delete(key)
     }
 
     return true
+  }
 }
-
-export default {
-    name: "discordcall",
-    aliases: [],
-    description: "Genera una videollamada de Discord con dos fotos.",
-    category: "maker",
-    execute: handler,
-    before
-};

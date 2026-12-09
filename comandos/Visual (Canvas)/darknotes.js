@@ -71,22 +71,20 @@ const grab = async url => {
 
 let bgBuffer, fontLoaded
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const say = t => bot.sendMessage(m.chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'darknotes',
+  aliases: [],
+  description: 'Genera una nota de fondo oscuro.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const say = t => bot.send(m.chat, { text: t }, { quoted: m.raw })
     const typed = (m.body || '').replace(/^\S+[ \t]*/, '').trim()
     const input = typed || (text || '').trim() || (m.quoted?.body || '').trim()
 
-    if (!input) return say(`Uso: ${usedPrefix}${command} texto (o responde a un mensaje).`)
-    if (input.length > MAX_CHARS) return say(`El texto admite hasta ${MAX_CHARS} caracteres.`)
+    if (!input) return say(`Ejemplo: ${usedPrefix}${command} Hoy fue un gran día.\nTambién puedes responder a un mensaje de texto.`)
+    if (input.length > MAX_CHARS) return say(`Máximo ${MAX_CHARS} caracteres.`)
 
     try {
         if (!fontLoaded) {
@@ -96,17 +94,10 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
         const bg = await loadImage(bgBuffer)
         const canvas = createCanvas(bg.width, bg.height)
         draw(canvas.getContext('2d'), bg, input)
-        await bot.sendMessage(m.chat, { image: await canvas.encode('jpeg', 95), mimetype: 'image/jpeg' }, { quoted: m.raw })
+        await bot.send(m.chat, { image: await canvas.encode('jpeg', 95), mimetype: 'image/jpeg' }, { quoted: m.raw })
     } catch (error) {
         console.error('[CATATAN]', error)
         await say(`❌ Error: ${error.message}`)
     }
+  }
 }
-
-export default {
-    name: "darknotes",
-    aliases: [],
-    description: "Genera texto con el diseño de notas oscuras.",
-    category: "maker",
-    execute: handler
-};

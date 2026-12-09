@@ -16,11 +16,11 @@ const EMOJI_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|^[0-9#*]\uFE0
 const emojiCache = new Map()
 const active = new Set()
 
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
     try {
-        await bot.sendMessage(chat, { react: { text, key } })
+        await bot.send(chat, { react: { text, key } })
     } catch {}
 }
 
@@ -132,16 +132,16 @@ function isImage(msg) {
     return mime.startsWith('image/') || msg.type === 'imageMessage' || Boolean(msg.message?.imageMessage)
 }
 
-async function getPhoto(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+async function getPhoto(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
 
     let buffer
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
 
     if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-    if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
 
     return Buffer.from(buffer)
 }
@@ -298,7 +298,7 @@ async function render({ name, duration, photo }) {
 
     if (photo) {
         bg = await loadImage(photo)
-        if (!bg.width || !bg.height || bg.width * bg.height > 25000000) throw new Error('Dimensiones de la imagen no válidas.')
+        if (!bg.width || !bg.height || bg.width * bg.height > 25000000) throw new Error('Dimensiones de imagen no válidas.')
     }
 
     const canvas = createCanvas(W * SCALE, H * SCALE)
@@ -369,30 +369,28 @@ async function render({ name, duration, photo }) {
     return canvas.encode('png')
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'iphonecall',
+  aliases: [],
+  description: 'Genera una imagen de llamada de iPhone.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Tu solicitud anterior sigue en proceso.')
     }
 
     const raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
     const p = `${usedPrefix || '.'}${command || 'iphonecall'}`
 
     if (!raw) {
-        return say(`Uso: ${p} nombre|duración\nEjemplo: ${p} Alex|02:56:39\nDuración: HH:MM:SS, MM:SS, segundos o 1h2m3s. Foto opcional para el fondo desenfocado.`)
+        return say(`Formato: ${p} nombre|duración\nEjemplo: ${p} Alex|02:56:39\n\nDuración: 02:56:39, 5:30, 90 (segundos) o 1j2m3d.\nOpcional: envía o responde a una foto para el fondo desenfocado.`)
     }
 
     const [namePart, ...rest] = raw.split('|')
@@ -400,37 +398,30 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     const duration = parseDuration(rest.join('|'))
 
     if (!name) {
-        await react(bot, chat, m.raw?.key, '❌')
-        return say('El nombre es obligatorio.')
+        await react(bot, chat, m.raw.key, '❌')
+        return say('El nombre no puede estar vacío.')
     }
 
     if (!duration) {
-        await react(bot, chat, m.raw?.key, '❌')
-        return say('Duración no válida. Usa 02:56:39, 5:30 o 90.')
+        await react(bot, chat, m.raw.key, '❌')
+        return say('Duración no válida. Ejemplo: 02:56:39, 5:30 o 90.')
     }
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
         const photo = source ? await getPhoto(bot, source) : null
         const image = await render({ name, duration, photo })
-        await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[CALLIPHONE]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "iphonecall",
-    aliases: [],
-    description: "Genera una pantalla de llamada de iPhone.",
-    category: "maker",
-    execute: handler
-};

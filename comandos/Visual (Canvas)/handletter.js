@@ -20,20 +20,20 @@ const FIRST_BASE = 236
 const LINE_H = 31
 const LEFT = 112
 const RIGHT = 622
-const PENS = { hitam: '#17171a', biru: '#1b2a6b', merah: '#b3141c' }
+const PENS = { azul: '#1b2a6b', negro: '#17171a', rojo: '#b3141c', hitam: '#17171a', biru: '#1b2a6b', merah: '#b3141c' }
 
 const active = new Set()
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 let bgImg = null
 async function loadBackground() {
     if (bgImg) return bgImg
     const res = await fetch(BACKGROUND, { signal: AbortSignal.timeout(10000) })
-    if (!res.ok) throw new Error('No se pudo obtener la imagen de la página.')
+    if (!res.ok) throw new Error('No se pudo obtener la imagen del cuaderno.')
     bgImg = await loadImage(Buffer.from(await res.arrayBuffer()))
     return bgImg
 }
@@ -157,68 +157,58 @@ async function render(text, ink) {
     const pages = []
     for (let i = 0; i < rows.length; i += LINES) pages.push(rows.slice(i, i + LINES))
     if (!pages.length) throw new Error('El texto está vacío.')
-    if (pages.length > MAX_PAGES) throw new Error(`El texto supera las ${MAX_PAGES} páginas.`)
+    if (pages.length > MAX_PAGES) throw new Error(`Texto demasiado largo; máximo ${MAX_PAGES} páginas.`)
     const out = []
     for (let i = 0; i < pages.length; i++) out.push(await renderPage(tpl, pages[i], ink))
     return out
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'handletter',
+  aliases: [],
+  description: 'Genera una carta manuscrita.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Tu solicitud anterior sigue en proceso.')
     }
 
     let raw = (text ?? (Array.isArray(args) ? args.join(' ') : m.body?.replace(/^\S+\s*/, '')) ?? '').trim()
     let pen = 'hitam'
-    const token = raw.split(/\s/)[0].toLowerCase()
-    const first = ({ blue: 'biru', black: 'hitam', red: 'merah' })[token] || token
+    const first = raw.split(/\s/)[0].toLowerCase()
     if (PENS[first]) {
         pen = first
-        raw = raw.slice(token.length).trim()
+        raw = raw.slice(first.length).trim()
     }
     if (!raw) raw = String(m.quoted?.body || m.quoted?.msg?.text || m.quoted?.msg?.conversation || '').trim()
     const p = `${usedPrefix || '.'}${command || 'handletter'}`
 
-    if (!raw) return say(`Uso: ${p} [color] texto\nColores: black (negro, predeterminado), blue (azul), red (rojo). También puedes responder a un texto.`)
+    if (!raw) return say(`Formato: ${p} (color) texto\nColores: negro (predeterminado), azul, rojo.\nTambién puedes responder a un mensaje con ${p} (color).\nEjemplo: ${p} rojo Hola, esta es mi carta.`)
     if (raw.length > MAX_CHARS) {
-        await react(bot, chat, m.raw?.key, '❌')
-        return say(`El texto admite hasta ${MAX_CHARS} caracteres.`)
+        await react(bot, chat, m.raw.key, '❌')
+        return say(`Máximo ${MAX_CHARS} caracteres.`)
     }
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const images = await render(raw, PENS[pen])
-        for (const image of images) await bot.sendMessage(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        for (const image of images) await bot.send(chat, { image, mimetype: 'image/png' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[NULISSURAT]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "handletter",
-    aliases: [],
-    description: "Genera una carta manuscrita.",
-    category: "maker",
-    execute: handler
-};

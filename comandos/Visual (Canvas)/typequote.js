@@ -35,7 +35,7 @@ const STYLES = {
     light: { color: '#f5f5f5', alpha: 0.95, wash: 0 }
 }
 
-const COLORS = {
+const COLORS = { rojo: '#c8182b', azul: '#1f4fd8', verde: '#13803a', amarillo: '#e0a800', naranja: '#e06a00', morado: '#7b2cbf', rosa: '#e0408a', blanco: '#ffffff', negro: '#050608', gris: '#5b6068', turquesa: '#0e9aa7', marrón: '#7a4a21', dorado: '#b8860b',
     merah: '#c8182b',
     red: '#c8182b',
     biru: '#1f4fd8',
@@ -65,10 +65,10 @@ const COLORS = {
 }
 
 const active = new Set()
-const keyOf = m => `${m.chat || m.raw?.key?.remoteJid}|${m.sender || m.raw?.key?.participant || m.raw?.key?.remoteJid}`
+const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 
 const react = async (bot, chat, key, text) => {
-    try { await bot.sendMessage(chat, { react: { text, key } }) } catch {}
+    try { await bot.send(chat, { react: { text, key } }) } catch {}
 }
 
 async function grab(url, ms = 15000) {
@@ -116,14 +116,14 @@ function isImage(msg) {
     return mime.startsWith('image/') || msg.type === 'imageMessage' || Boolean(msg.message?.imageMessage)
 }
 
-async function getPhoto(sock, msg) {
-    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+async function getPhoto(bot, msg) {
+    if (Number(msg.msg?.fileLength || 0) > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     let buffer
     if (typeof msg.download === 'function') buffer = await msg.download()
-    else if (typeof sock.downloadMediaMessage === 'function') buffer = await sock.downloadMediaMessage(msg)
-    else throw new Error('La descarga de imágenes no está disponible.')
+    else if (typeof bot.downloadMediaMessage === 'function') buffer = await bot.downloadMediaMessage(msg)
+    else throw new Error('El bot no dispone de una función para descargar imágenes.')
     if (!buffer?.length) throw new Error('No se pudo descargar la foto.')
-    if (buffer.length > MAX_BYTES) throw new Error('La foto no debe superar 10 MB.')
+    if (buffer.length > MAX_BYTES) throw new Error('La foto no puede superar los 10 MB.')
     return Buffer.from(buffer)
 }
 
@@ -283,7 +283,7 @@ async function render({ text, bg, photo, color }) {
     const img = await loadImage(photo || (await getBackground(bg.url))).catch(() => {
         throw new Error(photo ? 'Foto no válida.' : 'No se pudo cargar el fondo.')
     })
-    if (!img.width || !img.height || img.width * img.height > 25000000) throw new Error('Dimensiones de la imagen no válidas.')
+    if (!img.width || !img.height || img.width * img.height > 25000000) throw new Error('Dimensiones de imagen no válidas.')
 
     const W = OUT_W
     const H = Math.min(MAX_H, Math.round((W * img.height) / img.width))
@@ -318,23 +318,21 @@ async function render({ text, bg, photo, color }) {
     return canvas.encode('jpeg', 93)
 }
 
-const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCommand, text: arcText, args: arcArgs = [] }) => {
-    const actualBody = String(m.body || '');
-    const actualPrefix = arcPrefix || '.';
-    const invoked = actualBody.startsWith(actualPrefix) ? actualBody.slice(actualPrefix.length).trimStart().split(/\s+/, 1)[0].toLowerCase() : '';
-    const rawInput = actualBody.startsWith(actualPrefix) && invoked ? actualBody.slice(actualPrefix.length).trimStart().slice(invoked.length).trim() : (arcText ?? arcArgs.join(' '));
-    const transport = {
-        sendMessage: (chat, payload, options) => payload.react ? m.react(payload.react.text) : arcBot.send(chat, payload, options)
-    };
-    const { sock, conn, usedPrefix, command, text, args } = { sock: transport, conn: transport, usedPrefix: actualPrefix, command: invoked || arcCommand, text: rawInput, args: arcArgs, reply: m.reply };
-    const bot = sock || conn
-    const chat = m.chat || m.raw?.key?.remoteJid
-    const say = t => bot.sendMessage(chat, { text: t }, { quoted: m.raw })
+export default {
+  name: 'typequote',
+  aliases: [],
+  description: 'Genera una cita tipográfica con fondo y color.',
+  async execute(m, { bot, args, prefix: usedPrefix, command, text: commandText }) {
+    const text = typeof m.body === 'string' && m.body.startsWith(usedPrefix)
+      ? m.body.slice(usedPrefix.length).trimStart().replace(/^\S+\s*/, '')
+      : commandText ?? args?.join(' ') ?? ''
+    const chat = m.chat || m.raw.key?.remoteJid
+    const say = t => bot.send(chat, { text: t }, { quoted: m.raw })
     const key = keyOf(m)
 
     if (active.has(key)) {
-        await react(bot, chat, m.raw?.key, '⏳')
-        return say('⏳ Todavía hay una solicitud en proceso.')
+        await react(bot, chat, m.raw.key, '⏳')
+        return say('⏳ Tu solicitud anterior sigue en proceso.')
     }
 
     const source = isImage(m) ? m : isImage(m.quoted) ? m.quoted : null
@@ -347,7 +345,7 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     let color = null
     for (let i = 0; i < 2; i++) {
         const token = (raw.split(/\s+/)[0] || '').toLowerCase()
-        const t = !bgToken ? ({ blue: 'biru', black: 'hitam' }[token] || token) : token
+        const t = ({ azul: 'biru', negro: 'hitam' })[token] || token
         if (!bgToken && (/^[1-4]$/.test(t) || t === 'biru' || t === 'hitam')) bgToken = t
         else if (!color && colorOf(t)) color = colorOf(t)
         else break
@@ -365,35 +363,28 @@ const handler = async (m, { bot: arcBot, prefix: arcPrefix = '.', command: arcCo
     if (!raw && m.quoted && !source) raw = (m.quoted.body || '').trim()
 
     const p = `${usedPrefix || '.'}${command || 'typequote'}`
-    const usage = `Uso: ${p} [1-4/blue/black] [color] texto\nFondo: 1–2 azul, 3–4 negro; aleatorio si se omite. Colores: red, green, yellow, orange, purple, pink, white, gray, cyan, brown, gold, navy o código hex. Indica primero un número para usar blue o black como color del texto. Foto o texto citado opcional.`
+    const usage = `Formato:\n${p} [1-4/azul/negro] [color] texto\nEjemplo: ${p} 3 rojo Aquel día llovía...\n\nFondo: 1-2 azul, 3-4 negro, vacío = aleatorio.\nColores: rojo, verde, amarillo, naranja, morado, rosa, blanco, gris, turquesa, marrón, dorado, azul marino (navy) o hexadecimal (#ff0000). Para usar azul/negro como color de texto, escribe primero el número de fondo.\nPuedes enviar o responder a una foto para usarla de fondo, o responder a un mensaje de texto.`
 
     if (!raw) return say(usage)
     if (raw.length > MAX_CHARS) {
-        await react(bot, chat, m.raw?.key, '❌')
-        return say(`El texto admite hasta ${MAX_CHARS} caracteres.`)
+        await react(bot, chat, m.raw.key, '❌')
+        return say(`Máximo ${MAX_CHARS} caracteres.`)
     }
 
     active.add(key)
-    await react(bot, chat, m.raw?.key, '⏳')
+    await react(bot, chat, m.raw.key, '⏳')
 
     try {
         const photo = source ? await getPhoto(bot, source) : null
         const image = await render({ text: raw, bg, photo, color })
-        await bot.sendMessage(chat, { image, mimetype: 'image/jpeg' }, { quoted: m.raw })
-        await react(bot, chat, m.raw?.key, '✅')
+        await bot.send(chat, { image, mimetype: 'image/jpeg' }, { quoted: m.raw })
+        await react(bot, chat, m.raw.key, '✅')
     } catch (error) {
         console.error('[CERITABG]', error)
-        await react(bot, chat, m.raw?.key, '❌')
+        await react(bot, chat, m.raw.key, '❌')
         await say(`❌ Error: ${error.message}`)
     } finally {
         active.delete(key)
     }
+  }
 }
-
-export default {
-    name: "typequote",
-    aliases: [],
-    description: "Genera una cita mecanografiada con foto opcional.",
-    category: "maker",
-    execute: handler
-};
