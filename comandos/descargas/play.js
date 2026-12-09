@@ -1,10 +1,136 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { prepareWAMessageMedia, proto } from 'bugleys';
+
 const mb = bytes => `${(bytes / 1024 ** 2).toFixed(2)} MiB`;
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+
+async function sendPodcast(m, sock, buffer, filename, info) {
+  const { audioMessage: audio } = await prepareWAMessageMedia({
+    audio: buffer,
+    mimetype: 'audio/mpeg',
+    ptt: false,
+  }, { upload: sock.waUploadToServer });
+  if (!audio?.directPath || !audio.mediaKey || !audio.fileSha256 || !audio.fileEncSha256) {
+    throw new Error('No se pudo preparar el audio del reproductor.');
+  }
+
+  const now = Date.now();
+  const mime = 'audio/mpeg';
+  const file = String(filename || 'audio.mp3').split(/[\\/]/).pop() || 'audio.mp3';
+  const track = `sandbox://workspace/podcasts/podcast-track-${now}-${randomBytes(4).toString('hex')}/podcast-track.mp3`;
+  const url = `jarvis-media://${sha256(track)}`;
+  const b64 = value => typeof value === 'string' ? value : Buffer.from(value).toString('base64');
+  const timestamp = Number(audio.mediaKeyTimestamp?.toNumber?.() ?? audio.mediaKeyTimestamp ?? Math.floor(now / 1000));
+  const media = {
+    fileSha256: b64(audio.fileSha256),
+    mediaKey: b64(audio.mediaKey),
+    fileEncSha256: b64(audio.fileEncSha256),
+    directPath: audio.directPath,
+    mediaKeyTimestamp: timestamp,
+    mimetype: mime,
+  };
+  const title = String(info.title || 'Sin título').replace(/[\[\]\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim() || 'Sin título';
+  const envelope = {
+    envelope_version: 1,
+    file_metadata: {
+      [track]: {
+        content_hash: media.fileSha256,
+        encrypted_media: {
+          direct_path: media.directPath,
+          file_enc_sha256_b64: media.fileEncSha256,
+          file_length: buffer.length,
+          file_sha256_b64: media.fileSha256,
+          media_key_b64: media.mediaKey,
+          media_key_timestamp_ms: timestamp,
+          media_transport: 'mmg',
+          media_type: 'audio',
+          mime_type: mime,
+        },
+        filename: file,
+        mime_type: mime,
+        size_bytes: buffer.length,
+        url,
+      },
+    },
+    stream_event_row: {
+      display_text: `![${title}](${track})`,
+      display_text_ready: true,
+      display_text_updated_at_ms: now,
+      event_name: 'message.assistant',
+      is_thread: true,
+      message_id: `assistant-msg-${randomUUID()}`,
+      occurred_at_ms: now,
+      parent_agent_id: randomUUID(),
+      payload: {},
+      reply_to_message_id: m.id || randomUUID(),
+      resources: [],
+      role: 'assistant',
+      seq: 1,
+      session_id: randomUUID(),
+      transcript_surface: 'main_chat',
+      visibility: 'public',
+    },
+  };
+  const response = {
+    response_id: randomBytes(12).toString('base64url'),
+    sections: [{
+      view_model: {
+        __typename: 'GenAISingleLayoutViewModel',
+        primitive: {
+          __typename: 'GenAIMarkdownTextUXPrimitive',
+          text: `Audio: ${title}`,
+        },
+      },
+    }],
+    passthrough_payload: {
+      __typename: 'iEnzCommandTestAuthJobFetch',
+      envelope_schema_version: '1',
+      jarvis_envelope: JSON.stringify(envelope),
+    },
+  };
+  const message = proto.Message.fromObject({
+    messageContextInfo: {
+      messageSecret: randomBytes(32),
+      botMetadata: {
+        unifiedResponseMutation: {
+          mediaDetailsMetadataList: [{
+            id: sha256(url),
+            highResMedia: media,
+            previewMedia: media,
+          }],
+        },
+      },
+    },
+    botForwardedMessage: {
+      message: {
+        richResponseMessage: {
+          messageType: 1,
+          unifiedResponse: {
+            data: Buffer.from(JSON.stringify(response)),
+          },
+          contextInfo: {
+            stanzaId: m.id,
+            participant: m.raw?.key?.participant || m.sender,
+            remoteJid: m.chat,
+            quotedMessage: m.raw?.message,
+          },
+        },
+      },
+    },
+  });
+  const rich = message.botForwardedMessage?.message?.richResponseMessage;
+  const details = message.messageContextInfo?.botMetadata?.unifiedResponseMutation?.mediaDetailsMetadataList;
+  if (!rich?.unifiedResponse?.data?.length || !details?.length) {
+    throw new Error('Esta versión de Bugleys no admite el formato de reproductor.');
+  }
+  return sock.relayMessage(m.chat, message, {});
+}
 
 export default {
   name: 'play',
   aliases: ['ytmp3', 'play'],
   description: 'Busca y descarga un video de YouTube en MP3',
-  async execute(m, { personality, text, prefix }) {
+  async execute(m, { personality, text, prefix, bot }) {
     if (!text?.trim()) {
       return m.reply(`> ${personality.emoji('🌳')} Ingresa el nombre o enlace de YouTube.\nEjemplo: *${prefix}play* video de naturaleza`);
     }
@@ -31,7 +157,7 @@ export default {
       } catch {
         await m.reply({ text: caption, linkPreview: false });
       }
-      await m.reply({ audio: buffer, mimetype: 'audio/mpeg', fileName: filename, ptt: false });
+      await sendPodcast(m, bot.sock, buffer, filename, info);
       await m.react('✅');
     } catch (err) {
       await m.react('❌');
