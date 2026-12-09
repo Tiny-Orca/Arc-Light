@@ -38,17 +38,25 @@ const formats = [
 ].join(',');
 
 function getManager(bot) {
-  if (!managers.has(bot)) {
-    const manager = createCallManager(bot);
+  const sock = bot.sock;
 
-    manager.on('error', error => {
-      console.error('[CallTwo]', error.message);
-    });
-
-    managers.set(bot, manager);
+  if (!sock?.signalRepository?.lidMapping) {
+    throw new Error(
+      'El socket de Bugleys no es compatible con baileys-voip.'
+    );
   }
 
-  return managers.get(bot);
+  if (!managers.has(sock)) {
+    const manager = createCallManager(sock);
+
+    manager.on('error', error => {
+      console.error('[CallTwo]', error);
+    });
+
+    managers.set(sock, manager);
+  }
+
+  return managers.get(sock);
 }
 
 function isMedia(m) {
