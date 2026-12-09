@@ -26,7 +26,7 @@ const extractEmbeddedOgg = buf => {
 
 export default {
   name: 'stickeraudio',
-  aliases: ['saudio', 'asticker'],
+  aliases: ['saudio', 'asticker', "sa", "stickeraudio"],
   description: 'Extrae el audio de un sticker con audio y lo envía.',
   async execute(m, { personality, bot, utils }) {
     const isSticker = m.quoted?.type === 'stickerMessage' || m.quoted?.type === 'audioStickerMessage';
