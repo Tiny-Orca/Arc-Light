@@ -20,6 +20,8 @@
     "ipaddr.js": "*",
     "axios": "^1.0.0",
     "form-data": "^4.0.0",
+    "node-datachannel": "latest",
+    "baileys-voip": "latest",
     "ffmpeg-static": "^5.2.0",
     "libmlow-wasm-fork": "^0.2.0",
     "wrap-ansi": "9.0.0"
