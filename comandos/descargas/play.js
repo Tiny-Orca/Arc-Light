@@ -30,50 +30,59 @@ async function sendPodcast(m, sock, buffer, filename, info, caption, thumbnail) 
     mimetype: mime,
   };
   const title = String(info.title || 'Sin título').replace(/[\[\]\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim() || 'Sin título';
-  const cover = track.replace(/podcast-track\.mp3$/, 'cover/menu.jpg');
+  const cover = `sandbox://workspace/imagine_media/${now}/image-${now}.jpg`;
   const coverUrl = `jarvis-media://${sha256(cover)}`;
   const details = [{ id: sha256(url), highResMedia: media, previewMedia: media }];
   let coverMetadata = null;
-  try {
-    const res = await fetch(thumbnail, { signal: AbortSignal.timeout(20000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const imageBuffer = Buffer.from(await res.arrayBuffer());
-    if (!imageBuffer.length) throw new Error('Miniatura vacía.');
-    const { imageMessage: image } = await prepareWAMessageMedia({ image: imageBuffer, mimetype: 'image/jpeg' }, { upload: sock.waUploadToServer });
-    if (!image?.directPath || !image.mediaKey || !image.fileSha256 || !image.fileEncSha256) throw new Error('Miniatura no disponible.');
-    const imageMime = image.mimetype || 'image/jpeg';
-    const imageTimestamp = Number(image.mediaKeyTimestamp?.toNumber?.() ?? image.mediaKeyTimestamp ?? Math.floor(now / 1000));
-    const imageMedia = {
-      fileSha256: b64(image.fileSha256),
-      mediaKey: b64(image.mediaKey),
-      fileEncSha256: b64(image.fileEncSha256),
-      directPath: image.directPath,
-      mediaKeyTimestamp: imageTimestamp,
-      mimetype: imageMime,
-    };
-    coverMetadata = {
-      content_hash: imageMedia.fileSha256,
-      encrypted_media: {
-        direct_path: imageMedia.directPath,
-        file_enc_sha256_b64: imageMedia.fileEncSha256,
-        file_length: imageBuffer.length,
-        file_sha256_b64: imageMedia.fileSha256,
-        media_key_b64: imageMedia.mediaKey,
-        media_key_timestamp_ms: imageTimestamp,
-        media_transport: 'mmg',
-        media_type: 'image',
+  let thumbnailError;
+  for (const source of new Set([thumbnail, `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`].filter(Boolean))) {
+    try {
+      const res = await fetch(source, { signal: AbortSignal.timeout(20000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const imageBuffer = Buffer.from(await res.arrayBuffer());
+      if (!imageBuffer.length) throw new Error('Miniatura vacía.');
+      const { imageMessage: image } = await prepareWAMessageMedia({ image: imageBuffer, mimetype: 'image/jpeg' }, { upload: sock.waUploadToServer });
+      if (!image?.directPath || !image.mediaKey || !image.fileSha256 || !image.fileEncSha256) throw new Error('Miniatura no disponible.');
+      const imageMime = image.mimetype || 'image/jpeg';
+      const imageTimestamp = Number(image.mediaKeyTimestamp?.toNumber?.() ?? image.mediaKeyTimestamp ?? Math.floor(now / 1000));
+      const imageMedia = {
+        fileSha256: b64(image.fileSha256),
+        mediaKey: b64(image.mediaKey),
+        fileEncSha256: b64(image.fileEncSha256),
+        directPath: image.directPath,
+        mediaKeyTimestamp: imageTimestamp,
+        mimetype: imageMime,
+      };
+      coverMetadata = {
+        content_hash: imageMedia.fileSha256,
+        encrypted_media: {
+          direct_path: imageMedia.directPath,
+          file_enc_sha256_b64: imageMedia.fileEncSha256,
+          file_length: imageBuffer.length,
+          file_sha256_b64: imageMedia.fileSha256,
+          media_key_b64: imageMedia.mediaKey,
+          media_key_timestamp_ms: imageTimestamp,
+          media_transport: 'mmg',
+          media_type: 'image',
+          mime_type: imageMime,
+        },
+        filename: `image-${now}.jpg`,
         mime_type: imageMime,
-      },
-      filename: 'menu.jpg',
-      mime_type: imageMime,
-      size_bytes: imageBuffer.length,
-      url: coverUrl,
-    };
-    details.push({ id: sha256(coverUrl), highResMedia: imageMedia, previewMedia: imageMedia });
-  } catch {}
+        size_bytes: imageBuffer.length,
+        url: coverUrl,
+      };
+      details.unshift({ id: sha256(coverUrl), highResMedia: imageMedia, previewMedia: imageMedia });
+      break;
+    } catch (err) {
+      thumbnailError = err;
+    }
+  }
+  if (!coverMetadata) console.warn('[play] Miniatura no disponible:', thumbnailError?.message || 'Sin imagen');
+  const compactCaption = caption.split('\n').filter(Boolean).join('  \n');
   const envelope = {
     envelope_version: 1,
     file_metadata: {
+      ...(coverMetadata ? { [cover]: coverMetadata } : {}),
       [track]: {
         content_hash: media.fileSha256,
         encrypted_media: {
@@ -92,10 +101,9 @@ async function sendPodcast(m, sock, buffer, filename, info, caption, thumbnail) 
         size_bytes: buffer.length,
         url,
       },
-      ...(coverMetadata ? { [cover]: coverMetadata } : {}),
     },
     stream_event_row: {
-      display_text: [coverMetadata ? `![Portada](${cover})` : null, caption, `![${title}](${track})`].filter(Boolean).join('\n\n'),
+      display_text: [coverMetadata ? `![Portada](${cover})` : null, compactCaption, `![${title}](${track})`].filter(Boolean).join('\n\n'),
       display_text_ready: true,
       display_text_updated_at_ms: now,
       event_name: 'message.assistant',
@@ -117,7 +125,8 @@ async function sendPodcast(m, sock, buffer, filename, info, caption, thumbnail) 
     response_id: randomBytes(12).toString('base64url'),
     sections: [
       ...(coverMetadata ? ['Photo: Portada'] : []),
-      caption,
+      ...(coverMetadata ? ['Media in this message can be viewed in WhatsApp on a device that supports it.'] : []),
+      compactCaption,
       `Audio: ${title}`,
     ].map(text => ({
       view_model: {
