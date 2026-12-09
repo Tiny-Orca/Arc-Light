@@ -4,7 +4,7 @@ import { prepareWAMessageMedia, proto } from 'bugleys';
 const mb = bytes => `${(bytes / 1024 ** 2).toFixed(2)} MiB`;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
-async function sendPodcast(m, sock, buffer, filename, info) {
+async function sendPodcast(m, sock, buffer, filename, info, caption, thumbnail) {
   const { audioMessage: audio } = await prepareWAMessageMedia({
     audio: buffer,
     mimetype: 'audio/mpeg',
@@ -30,6 +30,47 @@ async function sendPodcast(m, sock, buffer, filename, info) {
     mimetype: mime,
   };
   const title = String(info.title || 'Sin título').replace(/[\[\]\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim() || 'Sin título';
+  const cover = track.replace(/podcast-track\.mp3$/, 'cover/menu.jpg');
+  const coverUrl = `jarvis-media://${sha256(cover)}`;
+  const details = [{ id: sha256(url), highResMedia: media, previewMedia: media }];
+  let coverMetadata = null;
+  try {
+    const res = await fetch(thumbnail, { signal: AbortSignal.timeout(20000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const imageBuffer = Buffer.from(await res.arrayBuffer());
+    if (!imageBuffer.length) throw new Error('Miniatura vacía.');
+    const { imageMessage: image } = await prepareWAMessageMedia({ image: imageBuffer, mimetype: 'image/jpeg' }, { upload: sock.waUploadToServer });
+    if (!image?.directPath || !image.mediaKey || !image.fileSha256 || !image.fileEncSha256) throw new Error('Miniatura no disponible.');
+    const imageMime = image.mimetype || 'image/jpeg';
+    const imageTimestamp = Number(image.mediaKeyTimestamp?.toNumber?.() ?? image.mediaKeyTimestamp ?? Math.floor(now / 1000));
+    const imageMedia = {
+      fileSha256: b64(image.fileSha256),
+      mediaKey: b64(image.mediaKey),
+      fileEncSha256: b64(image.fileEncSha256),
+      directPath: image.directPath,
+      mediaKeyTimestamp: imageTimestamp,
+      mimetype: imageMime,
+    };
+    coverMetadata = {
+      content_hash: imageMedia.fileSha256,
+      encrypted_media: {
+        direct_path: imageMedia.directPath,
+        file_enc_sha256_b64: imageMedia.fileEncSha256,
+        file_length: imageBuffer.length,
+        file_sha256_b64: imageMedia.fileSha256,
+        media_key_b64: imageMedia.mediaKey,
+        media_key_timestamp_ms: imageTimestamp,
+        media_transport: 'mmg',
+        media_type: 'image',
+        mime_type: imageMime,
+      },
+      filename: 'menu.jpg',
+      mime_type: imageMime,
+      size_bytes: imageBuffer.length,
+      url: coverUrl,
+    };
+    details.push({ id: sha256(coverUrl), highResMedia: imageMedia, previewMedia: imageMedia });
+  } catch {}
   const envelope = {
     envelope_version: 1,
     file_metadata: {
@@ -51,9 +92,10 @@ async function sendPodcast(m, sock, buffer, filename, info) {
         size_bytes: buffer.length,
         url,
       },
+      ...(coverMetadata ? { [cover]: coverMetadata } : {}),
     },
     stream_event_row: {
-      display_text: `![${title}](${track})`,
+      display_text: [coverMetadata ? `![Portada](${cover})` : null, caption, `![${title}](${track})`].filter(Boolean).join('\n\n'),
       display_text_ready: true,
       display_text_updated_at_ms: now,
       event_name: 'message.assistant',
@@ -73,15 +115,16 @@ async function sendPodcast(m, sock, buffer, filename, info) {
   };
   const response = {
     response_id: randomBytes(12).toString('base64url'),
-    sections: [{
+    sections: [
+      ...(coverMetadata ? ['Photo: Portada'] : []),
+      caption,
+      `Audio: ${title}`,
+    ].map(text => ({
       view_model: {
         __typename: 'GenAISingleLayoutViewModel',
-        primitive: {
-          __typename: 'GenAIMarkdownTextUXPrimitive',
-          text: `Audio: ${title}`,
-        },
+        primitive: { __typename: 'GenAIMarkdownTextUXPrimitive', text },
       },
-    }],
+    })),
     passthrough_payload: {
       __typename: 'iEnzCommandTestAuthJobFetch',
       envelope_schema_version: '1',
@@ -93,11 +136,7 @@ async function sendPodcast(m, sock, buffer, filename, info) {
       messageSecret: randomBytes(32),
       botMetadata: {
         unifiedResponseMutation: {
-          mediaDetailsMetadataList: [{
-            id: sha256(url),
-            highResMedia: media,
-            previewMedia: media,
-          }],
+          mediaDetailsMetadataList: details,
         },
       },
     },
@@ -119,8 +158,8 @@ async function sendPodcast(m, sock, buffer, filename, info) {
     },
   });
   const rich = message.botForwardedMessage?.message?.richResponseMessage;
-  const details = message.messageContextInfo?.botMetadata?.unifiedResponseMutation?.mediaDetailsMetadataList;
-  if (!rich?.unifiedResponse?.data?.length || !details?.length) {
+  const encodedDetails = message.messageContextInfo?.botMetadata?.unifiedResponseMutation?.mediaDetailsMetadataList;
+  if (!rich?.unifiedResponse?.data?.length || !encodedDetails?.length) {
     throw new Error('Esta versión de Bugleys no admite el formato de reproductor.');
   }
   return sock.relayMessage(m.chat, message, {});
@@ -152,12 +191,7 @@ export default {
         `\`Enlace:\` ${info.url}`,
       ].join('\n');
       const thumbnail = info.thumbnail || `https://i.ytimg.com/vi/${info.id}/hqdefault.jpg`;
-      try {
-        await m.reply({ image: { url: thumbnail }, caption });
-      } catch {
-        await m.reply({ text: caption, linkPreview: false });
-      }
-      await sendPodcast(m, bot.sock, buffer, filename, info);
+      await sendPodcast(m, bot.sock, buffer, filename, info, caption, thumbnail);
       await m.react('✅');
     } catch (err) {
       await m.react('❌');
