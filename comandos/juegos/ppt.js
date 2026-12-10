@@ -1,4 +1,5 @@
 import db from '../../libreria/db.js';
+import serializer from '../../libreria/utils2.js';
 import { resolvePersonality } from '../../libreria/personalidades.js';
 import { generateWAMessage, encodeWAMessage, encodeSignedDeviceIdentity } from 'bugleys';
 
@@ -18,20 +19,6 @@ const E = p => {
   const per = perOf(p);
   return { e1: per.emoji('🍙'), e2: per.emoji('🌳'), e3: per.emoji('🍁') };
 };
-
-function resolveRival(m) {
-  const raw = m.quoted?.senderJid || m.mentionedJid?.[0] || '';
-  if (!raw) return null;
-  const nums = new Set([num(raw)]);
-  let jid = raw;
-  const part = (m.groupMetadata?.participants || []).find(q =>
-    [q.id, q.lid, q.phoneNumber, q.jid].some(v => v && (v === raw || num(v) === num(raw))));
-  if (part) {
-    for (const v of [part.phoneNumber, part.id, part.lid, part.jid]) if (v) nums.add(num(v));
-    if (part.phoneNumber) jid = `${num(part.phoneNumber)}@s.whatsapp.net`;
-  }
-  return { jid, nums, mention: raw };
-}
 
 const isPlayer = (side, m) => {
   if (!side) return false;
@@ -77,7 +64,7 @@ async function rotarClave(sock, chat) {
 
 async function enviarSKDM(sock, chat, player, text) {
   const { a, s, useLid, me, senderKey } = await senderKeyInfo(sock, chat);
-  const targets = [...new Set([player.jid, player.mention].filter(Boolean))];
+  const targets = [...new Set([player.jid, player.lid, player.mention].filter(Boolean))];
   const devs = (await Promise.all(targets.map(t => sock.getUSyncDevices([t], false, false).catch(() => [])))).flat();
   const jids = [...new Set(devs.map(d => d.jid || d.wireJid).filter(Boolean))];
   if (!jids.length) throw new Error(`No encontré dispositivos para ${player.jid}`);
@@ -218,21 +205,18 @@ export default {
     }
     if (!/^(aceptar|acepto|si|sí)$/.test(t)) return;
 
-    if (p.bet && (coins(p.a.jid) < p.bet || coins(m.sender) < p.bet)) {
+    for (const [x, y] of [[m.sender, m.senderLid], [m.sender, p.b.lid], [p.b.jid, m.senderLid]]) if (x && y) db.linkUser(x, y);
+    const bKey = db.resolveUserId(m.sender);
+    if (p.bet && (coins(p.a.jid) < p.bet || coins(bKey) < p.bet)) {
       clearTimeout(p.timer);
       pvps.delete(m.chat);
       await m.reply(`> ${e2} El *duelo* se canceló porque uno de los *jugadores* ya no puede cubrir la apuesta.`);
       return true;
     }
-    if (p.bet) {
-      addCoins(p.a.jid, -p.bet);
-      addCoins(m.sender, -p.bet);
-      p.held = true;
-    }
-    p.b.jid = m.sender;
-    p.b.nums.add(num(m.sender));
-    if (m.senderNumber) p.b.nums.add(String(m.senderNumber));
-    if (m.senderLid) p.b.nums.add(num(m.senderLid));
+    if (p.bet) { addCoins(p.a.jid, -p.bet); addCoins(bKey, -p.bet); p.held = true; }
+    p.b.jid = bKey;
+    if (m.senderLid) p.b.lid = m.senderLid;
+    for (const v of [num(bKey), m.senderNumber ? String(m.senderNumber) : '', num(m.senderLid)]) if (v) p.b.nums.add(v);
     p.phase = 'playing';
     p.codes = { [p.a.jid]: crearCodigos(), [p.b.jid]: crearCodigos() };
     p.picks = {};
@@ -286,24 +270,24 @@ export default {
     if (!m.isGroup) return m.reply(`> ${e2} Usa *${prefix + command} piedra*, *papel* o *tijera*.`);
     if (pvps.has(m.chat)) return m.reply(`> ${e2} Ya hay un duelo activo en este grupo.`);
 
-    const rival = resolveRival(m);
+    const rival = await serializer.resolveTarget(bot, m);
     if (!rival) return m.reply(`> ${e2} Usa *${prefix + command} piedra* o *${prefix + command} @usuario [apuesta]*.`);
 
-    const a = { jid: m.sender, mention: m.sender, nums: new Set([num(m.sender), m.senderNumber ? String(m.senderNumber) : '', num(m.senderLid)].filter(Boolean)) };
-    if (rival.jid === m.sender || rival.nums.has(num(m.sender))) return m.reply(`> ${e2} No puedes retarte a ti mismo.`);
+    if (m.sender && m.senderLid) db.linkUser(m.sender, m.senderLid);
+    const aKey = db.resolveUserId(m.sender);
+    const a = { jid: aKey, lid: m.senderLid || null, mention: m.sender, nums: new Set([num(aKey), num(m.sender), String(m.senderNumber || ''), num(m.senderLid)].filter(Boolean)) };
+    if (rival.jid === a.jid || [...a.nums].some(n => rival.nums.has(n))) return m.reply(`> ${e2} No puedes retarte a ti mismo.`);
     const botNums = [String(bot.number || ''), num(bot.sock?.user?.lid), num(bot.sock?.user?.id)].filter(Boolean);
-    if (botNums.some(n => rival.nums.has(n))) {
-      return m.reply(`> ${e2} Para jugar con el bot usa *${prefix + command} piedra*, *papel* o *tijera*.`);
-    }
+    if (botNums.some(n => rival.nums.has(n))) return m.reply(`> ${e2} Para jugar con el bot usa *${prefix + command} piedra*, *papel* o *tijera*.`);
 
     const apuesta = Number(args.find(x => /^\d+$/.test(x)) || 0);
     if (apuesta) {
       if (apuesta < 50) return m.reply(`> ${e2} La apuesta mínima es de *¥50*.`);
-      if (coins(m.sender) < apuesta) return m.reply(`> ${e2} No tienes *¥${fmt(apuesta)}* en tu cartera.`);
-      if (coins(rival.jid) < apuesta) return m.reply(`> ${e2} @${num(rival.mention)} no tiene suficiente para aceptar esa apuesta.`);
+      if (coins(a.jid) < apuesta) return m.reply(`> ${e2} No tienes *¥${fmt(apuesta)}* en tu cartera.`);
+      if (coins(rival.jid) < apuesta) return m.reply({ text: `> ${e2} @${num(rival.mention)} no tiene suficiente para aceptar esa apuesta.`, mentions: [rival.mention] });
     }
 
-    const p = { chat: m.chat, phase: 'invite', per: personality, a, b: { jid: rival.jid, mention: rival.mention, nums: rival.nums }, bet: apuesta, held: false, picks: {}, codes: {} };
+    const p = { chat: m.chat, phase: 'invite', per: personality, a, b: { jid: rival.jid, lid: rival.lid, mention: rival.mention, nums: rival.nums }, bet: apuesta, held: false, picks: {}, codes: {} };
     p.timer = setTimeout(() => {
       if (pvps.get(m.chat) !== p) return;
       pvps.delete(m.chat);

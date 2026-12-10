@@ -1,4 +1,5 @@
 import db from '../../libreria/db.js';
+import serializer from '../../libreria/utils2.js';
 import { resolvePersonality } from '../../libreria/personalidades.js';
 
 const invites = new Map();
@@ -19,20 +20,6 @@ const cellOf = t => {
   const m = String(t || '').trim().toLowerCase().replace(/^[./#! ]+/, '').match(/^([xyz])([0-2])$/);
   return m ? (m[1].charCodeAt(0) - 120) + Number(m[2]) * 3 : -1;
 };
-
-function resolveRival(m) {
-  const raw = m.quoted?.senderJid || m.mentionedJid?.[0] || '';
-  if (!raw) return null;
-  const nums = new Set([num(raw)]);
-  let jid = raw;
-  const part = (m.groupMetadata?.participants || []).find(q =>
-    [q.id, q.lid, q.phoneNumber, q.jid].some(v => v && (v === raw || num(v) === num(raw))));
-  if (part) {
-    for (const v of [part.phoneNumber, part.id, part.lid, part.jid]) if (v) nums.add(num(v));
-    if (part.phoneNumber) jid = `${num(part.phoneNumber)}@s.whatsapp.net`;
-  }
-  return { jid, nums, mention: raw };
-}
 
 const isPlayer = (side, m) => {
   if (!side) return false;
@@ -168,19 +155,16 @@ export default {
       if (!/^(aceptar|acepto|si|sí)$/.test(t)) return;
       clearTimeout(inv.timer);
       invites.delete(m.chat);
-      if (inv.bet && (coins(inv.a.jid) < inv.bet || coins(m.sender) < inv.bet)) {
+      for (const [x, y] of [[m.sender, m.senderLid], [m.sender, inv.b.lid], [inv.b.jid, m.senderLid]]) if (x && y) db.linkUser(x, y);
+      const bKey = db.resolveUserId(m.sender);
+      if (inv.bet && (coins(inv.a.jid) < inv.bet || coins(bKey) < inv.bet)) {
         await m.reply(`> ${e2} El duelo se canceló porque uno de los jugadores no cuenta con las monedas suficientes.`);
         return true;
       }
-      if (inv.bet) {
-        addCoins(inv.a.jid, -inv.bet);
-        addCoins(m.sender, -inv.bet);
-        inv.held = true;
-      }
-      inv.b.jid = m.sender;
-      inv.b.nums.add(num(m.sender));
-      if (m.senderNumber) inv.b.nums.add(String(m.senderNumber));
-      if (m.senderLid) inv.b.nums.add(num(m.senderLid));
+      if (inv.bet) { addCoins(inv.a.jid, -inv.bet); addCoins(bKey, -inv.bet); inv.held = true; }
+      inv.b.jid = bKey;
+      if (m.senderLid) inv.b.lid = m.senderLid;
+      for (const v of [num(bKey), String(m.senderNumber || ''), num(m.senderLid)]) if (v) inv.b.nums.add(v);
       const p = {
         chat: m.chat, x: inv.a, o: inv.b, bet: inv.bet, held: inv.held, per: inv.per,
         board: Array(9).fill(null), turn: 'X', stats: { X: { n: 0, ok: 0 }, O: { n: 0, ok: 0 } },
@@ -227,22 +211,24 @@ export default {
     if (games.has(m.chat)) return m.reply(`> ${e2} Ya hay una partida en curso en este grupo.`);
     if (invites.has(m.chat)) return m.reply(`> ${e2} Ya hay un reto pendiente en este grupo.`);
 
-    const rival = resolveRival(m);
+    const rival = await serializer.resolveTarget(bot, m);
     if (!rival) return m.reply(`${e1} *Tres en raya* ${e3}\n> ${e2} Menciona a un rival para retarlo.\n> • Ejemplo: \`${prefix + command} @usuario 50\`\n> • Coordenadas: _x0 · y1 · z2_`);
 
-    const a = { jid: m.sender, mention: m.sender, nums: new Set([num(m.sender), m.senderNumber ? String(m.senderNumber) : '', num(m.senderLid)].filter(Boolean)) };
-    if (rival.jid === m.sender || rival.nums.has(num(m.sender))) return m.reply(`> ${e2} No puedes retarte a ti mismo.`);
+    if (m.sender && m.senderLid) db.linkUser(m.sender, m.senderLid);
+    const aKey = db.resolveUserId(m.sender);
+    const a = { jid: aKey, lid: m.senderLid || null, mention: m.sender, nums: new Set([num(aKey), num(m.sender), String(m.senderNumber || ''), num(m.senderLid)].filter(Boolean)) };
+    if (rival.jid === a.jid || [...a.nums].some(n => rival.nums.has(n))) return m.reply(`> ${e2} No puedes retarte a ti mismo.`);
     const botNums = [String(bot.number || ''), num(bot.sock?.user?.lid), num(bot.sock?.user?.id)].filter(Boolean);
     if (botNums.some(n => rival.nums.has(n))) return m.reply(`> ${e2} No puedes retar al bot.`);
 
     const apuesta = Number(args.find(x => /^\d+$/.test(x)) || 0);
     if (apuesta) {
       if (apuesta < 50) return m.reply(`> ${e2} La apuesta mínima permitida es de *¥50*.`);
-      if (coins(m.sender) < apuesta) return m.reply(`> ${e2} No cuentas con *¥${fmt(apuesta)}* en tu cartera.`);
-      if (coins(rival.jid) < apuesta) return m.reply(`> ${e2} @${num(rival.mention)} no cuenta con saldo suficiente para aceptar la apuesta.`);
+      if (coins(a.jid) < apuesta) return m.reply(`> ${e2} No cuentas con *¥${fmt(apuesta)}* en tu cartera.`);
+      if (coins(rival.jid) < apuesta) return m.reply({ text: `> ${e2} @${num(rival.mention)} no cuenta con saldo suficiente para aceptar la apuesta.`, mentions: [rival.mention] });
     }
 
-    const inv = { a, b: { jid: rival.jid, mention: rival.mention, nums: rival.nums }, bet: apuesta, held: false, per: personality };
+    const inv = { a, b: { jid: rival.jid, lid: rival.lid, mention: rival.mention, nums: rival.nums }, bet: apuesta, held: false, per: personality };
     inv.timer = setTimeout(() => {
       if (invites.get(m.chat) !== inv) return;
       invites.delete(m.chat);

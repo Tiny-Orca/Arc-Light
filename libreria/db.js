@@ -3,6 +3,7 @@ import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import { BufferJSON, initAuthCreds, proto } from 'bugleys';
 import config from '../config.js';
+import utils from './utils.js';
 
 const MAX_CACHE = 500;
 const MAX_GROUP_USERS = 1024;
@@ -38,6 +39,8 @@ export class DatabaseManager {
   #settingsCache = new Map();
   #dirtyGroups = new Set();
   #dirtyUsers = new Set();
+  #lidToPn = new Map();
+  #pnToLid = new Map();
   #flushTimer = null;
 
   constructor(dbPath = config.dbPath || './patiu.db') {
@@ -53,6 +56,7 @@ export class DatabaseManager {
       CREATE TABLE IF NOT EXISTS auth_state (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS groups (jid TEXT PRIMARY KEY, settings TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS users (jid TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS user_aliases (lid TEXT PRIMARY KEY, pn TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS subbots (id TEXT PRIMARY KEY, settings TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
@@ -67,6 +71,10 @@ export class DatabaseManager {
       setGroup: this.#db.prepare('INSERT INTO groups (jid, settings) VALUES (?, ?) ON CONFLICT(jid) DO UPDATE SET settings = excluded.settings'),
       getUser: this.#db.prepare('SELECT data FROM users WHERE jid = ?'),
       setUser: this.#db.prepare('INSERT INTO users (jid, data) VALUES (?, ?) ON CONFLICT(jid) DO UPDATE SET data = excluded.data'),
+      delUser: this.#db.prepare('DELETE FROM users WHERE jid = ?'),
+      getAlias: this.#db.prepare('SELECT pn FROM user_aliases WHERE lid = ?'),
+      getLidByPn: this.#db.prepare('SELECT lid FROM user_aliases WHERE pn = ?'),
+      setAlias: this.#db.prepare('INSERT INTO user_aliases (lid, pn) VALUES (?, ?) ON CONFLICT(lid) DO UPDATE SET pn = excluded.pn'),
       getSubbot: this.#db.prepare('SELECT settings FROM subbots WHERE id = ?'),
       setSubbot: this.#db.prepare('INSERT INTO subbots (id, settings) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET settings = excluded.settings'),
       getSetting: this.#db.prepare('SELECT value FROM settings WHERE key = ?'),
@@ -237,27 +245,84 @@ export class DatabaseManager {
     this.#scheduleFlush();
   }
 
-  getUser(jid) {
-    if (this.#userCache.has(jid)) return this.#cacheTouch(this.#userCache, jid);
-    const row = this.#stmts.getUser.get(jid);
-    const defaults = { banned: false, warnings: 0, commandsUsed: 0 };
-    const data = row ? { ...defaults, ...JSON.parse(row.data) } : defaults;
-    this.#cacheSet(this.#userCache, jid, data);
+  #getRawUser(key) {
+    if (this.#userCache.has(key)) return this.#cacheTouch(this.#userCache, key);
+    const row = this.#stmts.getUser.get(key);
+    const data = { banned: false, warnings: 0, commandsUsed: 0, ...(row ? JSON.parse(row.data) : null) };
+    this.#cacheSet(this.#userCache, key, data);
     return data;
   }
 
+  #mergeUsers(a, b) {
+    const out = { ...b, ...a, banned: Boolean(a.banned || b.banned), warnings: (a.warnings || 0) + (b.warnings || 0), commandsUsed: (a.commandsUsed || 0) + (b.commandsUsed || 0) };
+    if (a.coins !== undefined || b.coins !== undefined) out.coins = (a.coins || 0) + (b.coins || 0);
+    for (const k of ['streak', 'lastDaily', 'workCooldown', 'crimeCooldown', 'pptCd']) {
+      if (a[k] !== undefined || b[k] !== undefined) out[k] = Math.max(a[k] || 0, b[k] || 0);
+    }
+    return out;
+  }
+
+  resolveUserId(jid) {
+    const n = utils.normalizeJid(jid);
+    if (!utils.isLid(n)) return n;
+    if (this.#lidToPn.has(n)) return this.#lidToPn.get(n) || n;
+    const row = this.#stmts.getAlias.get(n);
+    const pn = row?.pn ? utils.normalizeJid(row.pn) : null;
+    this.#lidToPn.set(n, pn);
+    if (pn) this.#pnToLid.set(pn, n);
+    return pn || n;
+  }
+
+  getLidForPn(pn) {
+    const n = utils.normalizeJid(pn);
+    if (!utils.isPn(n)) return null;
+    if (this.#pnToLid.has(n)) return this.#pnToLid.get(n) || null;
+    const row = this.#stmts.getLidByPn.get(n);
+    const lid = row?.lid ? utils.normalizeJid(row.lid) : null;
+    this.#pnToLid.set(n, lid);
+    if (lid) this.#lidToPn.set(lid, n);
+    return lid;
+  }
+
+  linkUser(pnRaw, lidRaw) {
+    const pn = utils.normalizeJid(pnRaw), lid = utils.normalizeJid(lidRaw);
+    if (!utils.isPn(pn) || !utils.isLid(lid)) return pn || lid || '';
+    if (this.#lidToPn.get(lid) === pn) return pn;
+    this.#stmts.setAlias.run(lid, pn);
+    this.#lidToPn.set(lid, pn);
+    this.#pnToLid.set(pn, lid);
+    const row = this.#userCache.get(lid) || this.#stmts.getUser.get(lid);
+    const lidRow = row?.data ? JSON.parse(row.data) : row;
+    if (lidRow) {
+      const merged = this.#mergeUsers(this.#getRawUser(pn), lidRow);
+      this.#cacheSet(this.#userCache, pn, merged);
+      this.#stmts.setUser.run(pn, JSON.stringify(merged));
+      this.#dirtyUsers.delete(pn);
+      this.#userCache.delete(lid);
+      this.#dirtyUsers.delete(lid);
+      this.#stmts.delUser.run(lid);
+    }
+    return pn;
+  }
+
+  getUser(jid) {
+    return this.#getRawUser(this.resolveUserId(jid));
+  }
+
   updateUser(jid, patch) {
-    const updated = { ...this.getUser(jid), ...patch };
-    this.#cacheSet(this.#userCache, jid, updated);
-    this.#stmts.setUser.run(jid, JSON.stringify(updated));
-    this.#dirtyUsers.delete(jid);
+    const key = this.resolveUserId(jid);
+    const updated = { ...this.#getRawUser(key), ...patch };
+    this.#cacheSet(this.#userCache, key, updated);
+    this.#stmts.setUser.run(key, JSON.stringify(updated));
+    this.#dirtyUsers.delete(key);
     return updated;
   }
 
   recordCommand(jid) {
-    const user = this.getUser(jid);
+    const key = this.resolveUserId(jid);
+    const user = this.#getRawUser(key);
     user.commandsUsed = (user.commandsUsed || 0) + 1;
-    this.#dirtyUsers.add(jid);
+    this.#dirtyUsers.add(key);
     this.#scheduleFlush();
   }
 

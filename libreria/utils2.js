@@ -1,5 +1,6 @@
 import { getContentType } from 'bugleys';
 import '../config.js';
+import db from './db.js';
 import utils from './utils.js';
 
 export class MessageSerializer {
@@ -102,16 +103,9 @@ export class MessageSerializer {
   #matchParticipant(participants, { jid, lid }) {
     for (let i = 0; i < participants.length; i++) {
       const p = participants[i];
-      if (p.id) {
-        const n = utils.normalizeJid(p.id);
-        if ((jid && n === jid) || (lid && n === lid)) return p;
-      }
-      if (p.phoneNumber) {
-        const n = utils.normalizeJid(p.phoneNumber);
-        if ((jid && n === jid) || (lid && n === lid)) return p;
-      }
-      if (p.lid) {
-        const n = utils.normalizeJid(p.lid);
+      for (const raw of [p.id, p.jid, p.phoneNumber, p.pn, p.lid]) {
+        if (!raw) continue;
+        const n = utils.normalizeJid(raw);
         if ((jid && n === jid) || (lid && n === lid)) return p;
       }
     }
@@ -133,10 +127,12 @@ export class MessageSerializer {
     let lid = cands.find(x => utils.isLid(x)) || '';
     if (!jid && lid && this.#lidCache.has(lid)) jid = this.#lidCache.get(lid);
     if (!lid && jid && this.#lidCache.has(jid)) lid = this.#lidCache.get(jid);
+    if (!jid && lid) { const p = db.resolveUserId(lid); if (utils.isPn(p)) jid = p; }
+    if (!lid && jid) lid = db.getLidForPn(jid) || '';
     if ((!jid || !lid) && participants.length) {
       const part = this.#matchParticipant(participants, { jid, lid });
       if (part) {
-        for (const raw of [part.id, part.phoneNumber, part.lid]) {
+        for (const raw of [part.id, part.jid, part.phoneNumber, part.pn, part.lid]) {
           if (!raw) continue;
           const n = utils.normalizeJid(raw);
           if (!jid && utils.isPn(n)) jid = n;
@@ -162,9 +158,23 @@ export class MessageSerializer {
     if (jid && lid) {
       this.#setLidCache(jid, lid);
       this.#setLidCache(lid, jid);
+      db.linkUser(jid, lid);
     }
     const resolved = jid || lid || utils.normalizeJid(primary);
-    return { jid: resolved, lid: lid || null, number: utils.extractNumber(resolved) };
+    return { jid: resolved, pn: jid || null, lid: lid || null, number: utils.extractNumber(resolved) };
+  }
+
+  async resolveTarget(bot, m, { fallbackSelf = false } = {}) {
+    const participants = m.groupMetadata?.participants || [];
+    const primary = m.quoted ? (m.quoted.senderJid || m.quoted.sender || '') : (m.mentionedJid?.[0] || (fallbackSelf ? (m.sender || m.senderJid || '') : ''));
+    const alt = m.quoted ? (m.quoted.senderLid || '') : (!m.mentionedJid?.[0] && fallbackSelf ? (m.senderLid || '') : '');
+    if (!primary && !alt) return null;
+    const res = await this.#resolveUser(bot?.sock, primary, alt, participants);
+    const part = participants.length ? this.#matchParticipant(participants, { jid: res.pn || res.jid, lid: res.lid || res.jid }) : null;
+    const rawIds = [res.jid, res.lid, primary, alt, ...(part ? [part.id, part.jid, part.phoneNumber, part.pn, part.lid] : [])];
+    const nums = new Set(rawIds.map(v => utils.extractNumber(v)).filter(Boolean));
+    const mention = !m.quoted && m.mentionedJid?.[0] ? utils.normalizeJid(m.mentionedJid[0]) : utils.normalizeJid(part?.id || primary || res.jid);
+    return { jid: res.jid, pn: res.pn, lid: res.lid, mention, nums };
   }
 
   async #getBotUser(sock, participants) {
