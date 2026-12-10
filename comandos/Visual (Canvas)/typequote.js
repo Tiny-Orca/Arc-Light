@@ -98,7 +98,7 @@ function loadFonts() {
     return fontReady
 }
 
-const bgCache = new Map()
+const bgCache = new (class extends Map { set(k, v) { super.set(k, v); while (this.size > 16) this.delete(this.keys().next().value); return this; } })()
 async function getBackground(url) {
     if (bgCache.has(url)) return bgCache.get(url)
     try {

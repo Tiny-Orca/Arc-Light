@@ -92,7 +92,7 @@ const EMOJI_RE = new RegExp(
     "gu"
 );
 const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const emojiCache = new Map();
+const emojiCache = new (class extends Map { set(k, v) { super.set(k, v); while (this.size > 64) this.delete(this.keys().next().value); return this; } })();
 
 const graphemes = str => Array.from(SEGMENTER.segment(str), x => x.segment);
 

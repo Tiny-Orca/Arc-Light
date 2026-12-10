@@ -5,7 +5,29 @@ import { BufferJSON, initAuthCreds, proto } from 'bugleys';
 import config from '../config.js';
 
 const MAX_CACHE = 500;
+const MAX_GROUP_USERS = 1024;
 const FLUSH_DELAY_MS = 1000;
+
+export function makeBoundedKeyCache(max = 2000) {
+  const map = new Map();
+  return {
+    get: (key) => {
+      const value = map.get(key);
+      if (value !== undefined) {
+        map.delete(key);
+        map.set(key, value);
+      }
+      return value;
+    },
+    set: (key, value) => {
+      if (map.has(key)) map.delete(key);
+      map.set(key, value);
+      while (map.size > max) map.delete(map.keys().next().value);
+    },
+    del: (key) => { map.delete(key); },
+    flushAll: () => map.clear(),
+  };
+}
 
 export class DatabaseManager {
   #db;
@@ -110,12 +132,22 @@ export class DatabaseManager {
   #cacheSet(cache, key, value) {
     if (cache.has(key)) cache.delete(key);
     cache.set(key, value);
-    if (cache.size > MAX_CACHE) {
+    while (cache.size > MAX_CACHE) {
       const oldest = cache.keys().next().value;
-      if (!this.#dirtyGroups.has(oldest) && !this.#dirtyUsers.has(oldest)) {
-        cache.delete(oldest);
+      if (oldest === key) break;
+      if (this.#dirtyGroups.has(oldest) || this.#dirtyUsers.has(oldest)) {
+        try { this.flush(); } catch { break; }
       }
+      if (this.#dirtyGroups.has(oldest) || this.#dirtyUsers.has(oldest)) break;
+      cache.delete(oldest);
     }
+  }
+
+  #cacheTouch(cache, key) {
+    const value = cache.get(key);
+    cache.delete(key);
+    cache.set(key, value);
+    return value;
   }
 
   #scheduleFlush() {
@@ -150,7 +182,7 @@ export class DatabaseManager {
   }
 
   getGroup(jid) {
-    if (this.#groupCache.has(jid)) return this.#groupCache.get(jid);
+    if (this.#groupCache.has(jid)) return this.#cacheTouch(this.#groupCache, jid);
     const row = this.#stmts.getGroup.get(jid);
     const defaults = {
       antilink: false,
@@ -180,17 +212,33 @@ export class DatabaseManager {
     if (!group.users) group.users = {};
     let entry = group.users[userJid];
     if (!entry) {
+      const keys = Object.keys(group.users);
+      if (keys.length >= MAX_GROUP_USERS) {
+        let victim = null;
+        let victimLast = Infinity;
+        let victimMsgs = Infinity;
+        for (const k of keys) {
+          const e = group.users[k];
+          const last = e?.last || 0;
+          const msgs = e?.messages || 0;
+          if (last < victimLast || (last === victimLast && msgs < victimMsgs)) {
+            victim = k; victimLast = last; victimMsgs = msgs;
+          }
+        }
+        if (victim) delete group.users[victim];
+      }
       entry = { messages: 0 };
       group.users[userJid] = entry;
     }
     entry.messages = (entry.messages || 0) + 1;
     entry[msgType] = (entry[msgType] || 0) + 1;
+    entry.last = Date.now();
     this.#dirtyGroups.add(groupJid);
     this.#scheduleFlush();
   }
 
   getUser(jid) {
-    if (this.#userCache.has(jid)) return this.#userCache.get(jid);
+    if (this.#userCache.has(jid)) return this.#cacheTouch(this.#userCache, jid);
     const row = this.#stmts.getUser.get(jid);
     const defaults = { banned: false, warnings: 0, commandsUsed: 0 };
     const data = row ? { ...defaults, ...JSON.parse(row.data) } : defaults;
@@ -215,7 +263,7 @@ export class DatabaseManager {
 
   getSubbot(id) {
     if (!id) return { selfMode: false };
-    if (this.#subbotCache.has(id)) return this.#subbotCache.get(id);
+    if (this.#subbotCache.has(id)) return this.#cacheTouch(this.#subbotCache, id);
     const row = this.#stmts.getSubbot.get(id);
     const defaults = { selfMode: false };
     const data = row ? { ...defaults, ...JSON.parse(row.settings) } : defaults;

@@ -7,7 +7,7 @@ export class MessageSerializer {
   #lidCache = new Map();
   #botUserCache = new Map();
   #cacheTtlMs;
-  #maxGroups = 200;
+  #maxGroups = 64;
   #maxLids = 1000;
   #maxBots = 100;
   #mediaMap = {
@@ -91,7 +91,11 @@ export class MessageSerializer {
 
   getCachedGroup(jid) {
     const cached = this.#groupCache.get(jid);
-    if (!cached || Date.now() - cached.ts >= this.#cacheTtlMs) return undefined;
+    if (!cached) return undefined;
+    if (Date.now() - cached.ts >= this.#cacheTtlMs) {
+      this.#groupCache.delete(jid);
+      return undefined;
+    }
     return cached.data;
   }
 

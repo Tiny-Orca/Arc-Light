@@ -142,7 +142,7 @@ async function loadFallbacks(text) {
     )
 }
 
-const emojiCache = new Map()
+const emojiCache = new (class extends Map { set(k, v) { super.set(k, v); while (this.size > 64) this.delete(this.keys().next().value); return this; } })()
 const emojiKeys = g => {
     const cp = Array.from(g, c => c.codePointAt(0).toString(16))
     const bare = cp.filter(c => c !== 'fe0f')

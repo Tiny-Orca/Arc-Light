@@ -59,7 +59,7 @@ function loadFont() {
     return fontReady
 }
 
-const advCache = new Map()
+const advCache = new (class extends Map { set(k, v) { super.set(k, v); while (this.size > 256) this.delete(this.keys().next().value); return this; } })()
 const adv = (ctx, ch) => {
     let v = advCache.get(ch)
     if (v === undefined) {

@@ -13,7 +13,7 @@ const EMOJI_CDN = [
 const EMOJI_CACHE_MAX = 300
 const EMOJI_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|^[0-9#*]\uFE0F?\u20E3/u
 
-const emojiCache = new Map()
+const emojiCache = new (class extends Map { set(k, v) { super.set(k, v); while (this.size > 64) this.delete(this.keys().next().value); return this; } })()
 const active = new Set()
 
 const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`

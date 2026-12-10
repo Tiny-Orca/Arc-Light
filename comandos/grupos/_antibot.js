@@ -29,6 +29,7 @@ const recordCommand = m => {
   list.push({ id: m.id, sender: m.sender, ts: now });
   if (list.length > 10) list.shift();
   recentCommands.set(m.chat, list);
+  while (recentCommands.size > 500) recentCommands.delete(recentCommands.keys().next().value);
 };
 
 const isGuaranteedBotId = id => {

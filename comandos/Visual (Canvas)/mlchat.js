@@ -16,7 +16,7 @@ const EMOJI_CDN = [
 const EMOJI_CACHE_MAX = 300
 const EMOJI_RE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|^[0-9#*]\uFE0F?\u20E3/u
 
-const emojiCache = new Map()
+const emojiCache = new (class extends Map { set(k, v) { super.set(k, v); while (this.size > 64) this.delete(this.keys().next().value); return this; } })()
 const active = new Set()
 const RANKS = {
     imo: { url: 'https://u.pone.rs/leokxljh.jpg', blend: true },
@@ -26,8 +26,8 @@ const BORDERS = {
     3: 'https://u.pone.rs/rfxsxnus.png'
 }
 const FRAME_SCALE = 1.12
-const borderCache = new Map()
-const rankCache = new Map()
+const borderCache = new (class extends Map { set(k, v) { super.set(k, v); while (this.size > 32) this.delete(this.keys().next().value); return this; } })()
+const rankCache = new (class extends Map { set(k, v) { super.set(k, v); while (this.size > 32) this.delete(this.keys().next().value); return this; } })()
 let flagCache = null
 
 async function loadBorder(id) {

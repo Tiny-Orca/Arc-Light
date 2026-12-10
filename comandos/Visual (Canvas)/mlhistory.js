@@ -25,7 +25,7 @@ const FONT_URLS = [
 ]
 
 const active = new Set()
-const imgCache = new Map()
+const imgCache = new (class extends Map { set(k, v) { super.set(k, v); while (this.size > 32) this.delete(this.keys().next().value); return this; } })()
 
 const keyOf = m => `${m.chat || m.raw.key?.remoteJid}|${m.sender || m.raw.key?.participant || m.raw.key?.remoteJid}`
 

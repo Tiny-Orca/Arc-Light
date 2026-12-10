@@ -7,10 +7,13 @@ export default {
     await m.react('🕓');
     const latency = (performance.now() - start).toFixed(2);
     const uptime = utils.formatUptime(bot.stats.uptimeMs);
-    const ram = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+    const mem = process.memoryUsage();
+    const ram = (mem.rss / 1024 / 1024).toFixed(1);
+    const heap = (mem.heapUsed / 1024 / 1024).toFixed(1);
     const text = `*${latency} ms*
 > • *Actividad:* ${uptime}
-> • *RAM:* ${ram} MB`;
+> • *RAM:* ${ram} MB
+> • *Heap:* ${heap} MB`;
     await m.reply(text);
   },
 };

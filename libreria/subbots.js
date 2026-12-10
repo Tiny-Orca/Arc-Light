@@ -9,7 +9,7 @@ import pino from 'pino';
 import fs from 'fs';
 import { rm } from 'fs/promises';
 import path from 'path';
-import db from './db.js';
+import db, { makeBoundedKeyCache } from './db.js';
 import serializer from './utils2.js';
 import utils from './utils.js';
 
@@ -149,7 +149,7 @@ class SubbotClient {
       browser: Browsers.macOS('Chrome'),
       auth: {
         creds: state.creds,
-        keys: makeCacheableSignalKeyStore(state.keys, logger),
+        keys: makeCacheableSignalKeyStore(state.keys, logger, makeBoundedKeyCache()),
       },
       markOnlineOnConnect: false,
       syncFullHistory: false,

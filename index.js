@@ -9,7 +9,7 @@ import pino from 'pino';
 import readline from 'readline/promises';
 import { rm } from 'fs/promises';
 import config from './config.js';
-import db from './libreria/db.js';
+import db, { makeBoundedKeyCache } from './libreria/db.js';
 import handler from './handler.js';
 import serializer from './libreria/utils2.js';
 import subbots from './libreria/subbots.js';
@@ -110,11 +110,15 @@ export class WhatsAppBot {
       browser: Browsers.macOS('Chrome'),
       auth: {
         creds: state.creds,
-        keys: makeCacheableSignalKeyStore(state.keys, logger),
+        keys: makeCacheableSignalKeyStore(state.keys, logger, makeBoundedKeyCache()),
       },
       markOnlineOnConnect: this.#config.connection?.markOnlineOnConnect ?? false,
       syncFullHistory: false,
       shouldSyncHistoryMessage: () => false,
+      fireInitQueries: false,
+      emitOwnEvents: false,
+      keepAliveIntervalMs: 30000,
+      connectTimeoutMs: 25000,
       generateHighQualityLinkPreview: false,
       shouldIgnoreJid: (jid) => jid === 'status@broadcast' || jid?.endsWith('@newsletter'),
       cachedGroupMetadata: async (jid) => serializer.getCachedGroup(jid),
@@ -237,6 +241,8 @@ export class WhatsAppBot {
     const old = this.#sock;
     if (!old) return;
     this.#sock = null;
+    try { old.ev.removeAllListeners(); } catch {}
+    try { old.ws?.close(); } catch {}
     try {
       old.end(undefined);
     } catch {}
@@ -281,6 +287,12 @@ export class WhatsAppBot {
 }
 
 const bot = new WhatsAppBot({ config, db, handler });
+
+setInterval(() => {
+  if (typeof globalThis.gc === 'function' && process.memoryUsage().heapUsed > 256 * 1024 * 1024) {
+    globalThis.gc();
+  }
+}, 5 * 60_000).unref?.();
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, async () => {

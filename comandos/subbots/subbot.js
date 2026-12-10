@@ -59,6 +59,13 @@ export default {
     }
 
     if (!m.isOwner) {
+      if (cooldowns.size > 1000) {
+        const now = Date.now();
+        for (const [k, ts] of cooldowns) {
+          if (now - ts >= COOLDOWN_MS) cooldowns.delete(k);
+        }
+        while (cooldowns.size > 1000) cooldowns.delete(cooldowns.keys().next().value);
+      }
       const wait = (cooldowns.get(m.sender) || 0) + COOLDOWN_MS - Date.now();
       if (wait > 0) {
         return m.reply(`> ${e2} Por favor, aguarde *${Math.ceil(wait / 1000)} segundos* antes de solicitar un nuevo código.`);

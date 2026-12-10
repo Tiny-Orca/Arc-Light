@@ -20,7 +20,7 @@ const mergeEntries = (usersDB, idSet) => {
     if (!v || !idSet.has(numOf(k))) continue;
     messages += v.messages || 0;
     for (const [type, count] of Object.entries(v)) {
-      if (type === 'messages' || typeof count !== 'number' || count <= 0) continue;
+      if (type === 'messages' || type === 'last' || typeof count !== 'number' || count <= 0) continue;
       const label = TYPE_NAMES[type] || type;
       byLabel.set(label, (byLabel.get(label) || 0) + count);
     }

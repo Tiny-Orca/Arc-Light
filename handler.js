@@ -8,6 +8,8 @@ import utils from './libreria/utils.js';
 import { resolvePersonality } from './libreria/personalidades.js';
 import { logCommand } from './libreria/console.js';
 
+const HEAVY_IMPORT_RE = /from\s+['"](@napi-rs\/canvas|sharp|node-webpmux|baileys-voip|impit|undici|mime-types|file-type|axios|form-data)['"]/;
+
 export class CommandHandler {
   #commands = new Map();
   #aliases = new Map();
@@ -16,6 +18,7 @@ export class CommandHandler {
   #seenMsgs = new Map();
   #seenEvents = new Map();
   #commandsDir;
+  #generation = 0;
 
   constructor(opts = {}) {
     this.#commandsDir = opts.commandsDir || globalThis.commandsDir;
@@ -32,22 +35,68 @@ export class CommandHandler {
     return files;
   }
 
+  #extractLazyMeta(src) {
+    const defIdx = src.lastIndexOf('export default');
+    const head = defIdx >= 0 ? src.slice(defIdx, defIdx + 800) : src.slice(0, 800);
+    const str = (key) => head.match(new RegExp(`\\b${key}\\s*:\\s*(['"\`])([^'"\`]*)\\1`))?.[2];
+    const name = str('name');
+    if (!name) return null;
+    const aliasesBlock = head.match(/\baliases\s*:\s*\[([^\]]*)\]/)?.[1] || '';
+    return {
+      name: name.toLowerCase(),
+      aliases: [...aliasesBlock.matchAll(/['"]([^'"]+)['"]/g)].map(m => m[1]),
+      description: str('description') || '',
+      category: str('category') || undefined,
+      hidden: /\bhidden\s*:\s*true/.test(head),
+    };
+  }
+
+  async #loadLazy(entry) {
+    const mod = await import(`${pathToFileURL(entry.__lazyFile).href}?t=${this.#generation}`);
+    const plugin = mod.default || mod;
+    if (!plugin || typeof plugin.execute !== 'function') throw new Error(`Plugin inválido: ${entry.name}`);
+    const loaded = { ...plugin, name: (plugin.name || entry.name).toLowerCase(), category: plugin.category || entry.category };
+    this.#commands.set(loaded.name, loaded);
+    if (Array.isArray(plugin.aliases)) {
+      for (const alias of plugin.aliases) this.#aliases.set(alias.toLowerCase(), loaded.name);
+    }
+    if ((typeof plugin.before === 'function' || typeof plugin.onParticipants === 'function') && !this.#hooks.includes(plugin)) {
+      this.#hooks.push(plugin);
+    }
+    return loaded;
+  }
+
   async loadPlugins(dir = this.#commandsDir) {
-    await import(`./config.js?t=${Date.now()}`);
+    this.#generation++;
+    await import(`./config.js?t=${this.#generation}`);
     this.#commands.clear();
     this.#aliases.clear();
     this.#hooks = [];
     const resolvedDir = path.resolve(dir);
     for (const file of this.#scanFiles(resolvedDir)) {
-      const mod = await import(`${pathToFileURL(file).href}?t=${Date.now()}`);
+      const relFolder = path.relative(resolvedDir, path.dirname(file));
+      const fallbackCategory = relFolder || 'general';
+      const isHookFile = path.basename(file).startsWith('_');
+      const src = isHookFile ? null : fs.readFileSync(file, 'utf8');
+
+      if (src && HEAVY_IMPORT_RE.test(src)) {
+        const meta = this.#extractLazyMeta(src);
+        if (meta) {
+          const entry = { ...meta, category: meta.category || fallbackCategory, __lazy: true, __lazyFile: file };
+          this.#commands.set(meta.name, entry);
+          for (const alias of meta.aliases) this.#aliases.set(alias.toLowerCase(), meta.name);
+          continue;
+        }
+      }
+
+      const mod = await import(`${pathToFileURL(file).href}?t=${this.#generation}`);
       const plugin = mod.default || mod;
       if (!plugin) continue;
-      if (path.basename(file).startsWith('_') || typeof plugin.before === 'function') {
+      if (isHookFile || typeof plugin.before === 'function') {
         this.#hooks.push(plugin);
       }
       if (plugin.name && typeof plugin.execute === 'function') {
-        const relFolder = path.relative(resolvedDir, path.dirname(file));
-        const category = plugin.category || relFolder || 'general';
+        const category = plugin.category || fallbackCategory;
         const name = plugin.name.toLowerCase();
         this.#commands.set(name, { ...plugin, name, category });
         if (Array.isArray(plugin.aliases)) {
@@ -73,6 +122,9 @@ export class CommandHandler {
     if (this.#cooldowns.size > 2000) {
       for (const [k, exp] of this.#cooldowns) {
         if (now >= exp) this.#cooldowns.delete(k);
+      }
+      while (this.#cooldowns.size > 2000) {
+        this.#cooldowns.delete(this.#cooldowns.keys().next().value);
       }
     }
     return 0;
@@ -191,8 +243,16 @@ export class CommandHandler {
     const invoked = args.shift()?.toLowerCase();
     if (!invoked) return;
     const cmdName = this.#aliases.get(invoked) || invoked;
-    const cmd = this.#commands.get(cmdName);
+    let cmd = this.#commands.get(cmdName);
     if (!cmd) return;
+    if (cmd.__lazy) {
+      try {
+        cmd = await this.#loadLazy(cmd);
+      } catch (err) {
+        console.error(`[Handler] Error cargando "${cmdName}":`, err.message);
+        return m.reply(`> 🌳 Error al cargar el comando *${cmdName}*.`);
+      }
+    }
     const user = db.getUser(m.sender);
     if (!m.isOwner && (user.banned || group?.banned)) return;
     if (!alreadyRead) m.read().catch(() => {});
