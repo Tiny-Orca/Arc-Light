@@ -219,7 +219,8 @@ export class CommandHandler {
       return;
     }
 
-    const antiPrivateOn = !isGroupChat && Boolean(db.getBotSettings()?.antiprivado);
+    const isCodeException = quick?.invoked === 'code' && quick?.cmdName === 'subbot';
+    const antiPrivateOn = !isGroupChat && !isCodeException && Boolean(db.getBotSettings()?.antiprivado);
     let alreadyRead = false;
     if (quick && !antiPrivateOn) {
       alreadyRead = true;
@@ -228,7 +229,8 @@ export class CommandHandler {
     const m = await serializer.serialize(bot, rawMsg);
     if (!m) return;
     if (!m.isGroup && db.getBotSettings()?.antiprivado && !m.isOwner && !m.isSubbotOwner) {
-      return;
+      const late = this.#parseQuickCmd(m.body || '');
+      if (late?.invoked !== 'code' || late?.cmdName !== 'subbot') return;
     }
     const group = m.isGroup ? db.getGroup(m.chat) : null;
     for (const hook of this.#hooks) {
