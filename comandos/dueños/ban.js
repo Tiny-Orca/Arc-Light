@@ -4,6 +4,13 @@ const SPAM_FLOW = 'account_info_report';
 const REPORT_TIMEOUT = 20_000;
 const WA_NET = 's.whatsapp.net';
 const MAX_POOL = 200;
+const MAX_DEPTH = 6;
+const METHOD_CANDIDATES = ['get', 'getBot', 'getSocket', 'getSock', 'getInstance', 'byNumber', 'resolve', 'find', 'at'];
+const SKIP = new Set([
+  'constructor', 'parent', 'authState', 'keys', 'ev', 'ws', 'logger', 'log', 'options', 'config', 'db', 'utils',
+  'personality', '_events', '_eventListeners', '_hooks', 'wamBuffer', 'events', 'buffer', 'serverProps',
+  'messageMutex', 'receiptMutex', 'appStatePatchMutex', 'notificationMutex', 'placeholderResendCache', '__proto__'
+]);
 
 const hasQuery = n => !!n && typeof n.query === 'function' && typeof n.sendNode === 'function';
 const hasReport = n => !!n && (hasQuery(n) || typeof n.reportUser === 'function');
@@ -20,41 +27,82 @@ const ownNames = (obj, levels = 2) => {
   return names;
 };
 
-const collectSockets = (node, pool, depth = 0, seen = new Set()) => {
-  if (!node || depth > 6 || pool.length >= MAX_POOL) return;
-  if (typeof node !== 'object' && typeof node !== 'function') return;
-  if (seen.has(node)) return;
-  seen.add(node);
-
-  if (hasReport(node)) { pool.push(node); return; }
-
-  const values = [];
-  if (node instanceof Map || node instanceof Set) values.push(...node.values());
-  else if (Array.isArray(node)) values.push(...node);
-  else {
-    for (const name of ownNames(node)) {
-      if (name === 'constructor' || name === 'parent' || name === 'authState' || name === 'keys') continue;
-      let v;
-      try { v = node[name]; } catch { continue; }
-      if (v && (typeof v === 'object' || typeof v === 'function')) values.push(v);
-    }
+const resolveSocket = (x, depth = 0, seen = new Set()) => {
+  if (!x || depth > 3) return null;
+  if (typeof x !== 'object' && typeof x !== 'function') return null;
+  if (seen.has(x)) return null;
+  seen.add(x);
+  if (hasReport(x)) return x;
+  for (const k of ['sock', 'socket', 'client', 'conn', 'waSocket']) {
+    let v;
+    try { v = x[k]; } catch { continue; }
+    if (hasReport(v)) return v;
   }
-  for (const v of values) collectSockets(v, pool, depth + 1, seen);
+  for (const k of ['sock', 'socket', 'client', 'conn']) {
+    let v;
+    try { v = x[k]; } catch { continue; }
+    const s = resolveSocket(v, depth + 1, seen);
+    if (s) return s;
+  }
+  return null;
 };
 
-const inventory = (obj, depth = 0, seen = new Set(), out = []) => {
-  if (!obj || depth > 3 || seen.has(obj) || (typeof obj !== 'object' && typeof obj !== 'function')) return out;
-  seen.add(obj);
-  for (const name of ownNames(obj)) {
-    if (name === 'constructor' || name === 'parent' || name === 'authState' || name === 'keys' || name === 'ev' || name === 'ws') continue;
-    let v;
-    try { v = obj[name]; } catch { continue; }
-    if (!v || typeof v !== 'object') continue;
-    const size = v instanceof Map || v instanceof Set ? v.size : Array.isArray(v) ? v.length : '';
-    out.push(`${name}(${v.constructor?.name || '?'}${size !== '' ? `:${size}` : ''})`);
-    if (depth < 3) inventory(v, depth + 1, seen, out);
+const huntBots = roots => {
+  const pairs = [];
+  const paths = [];
+  const seen = new Set();
+
+  const walk = (node, path, depth) => {
+    if (!node || depth > MAX_DEPTH || pairs.length >= MAX_POOL) return;
+    if (typeof node !== 'object' && typeof node !== 'function') return;
+    if (seen.has(node)) return;
+    seen.add(node);
+
+    if (hasReport(node) && depth > 0) {
+      pairs.push({ number: keyOf(node?.user?.id) || keyOf(node?.user?.lid), sock: node, path });
+      return;
+    }
+
+    const kids = [];
+    if (node instanceof Map || node instanceof Set) {
+      let i = 0;
+      for (const v of node.values()) kids.push([`[${i++}]`, v]);
+      paths.push(`${path} (${node.constructor?.name || '?'}:${node.size})`);
+    } else if (Array.isArray(node)) {
+      node.slice(0, 40).forEach((v, i) => kids.push([`[${i}]`, v]));
+      paths.push(`${path} (Array:${node.length})`);
+    } else {
+      const num = keyOf(node.number) || keyOf(node.jid);
+      if (num) {
+        const s = resolveSocket(node);
+        if (s) { seen.add(s); pairs.push({ number: num, sock: s, path }); }
+      }
+      for (const name of ownNames(node, 1)) {
+        if (SKIP.has(name)) continue;
+        let v;
+        try { v = node[name]; } catch { continue; }
+        if (v && typeof v === 'object') kids.push([name, v]);
+      }
+    }
+
+    for (const [name, v] of kids) walk(v, `${path}.${name}`, depth + 1);
+  };
+
+  for (const [label, root] of roots) walk(root, label, 0);
+  return { pairs, paths };
+};
+
+const probe = async (manager, num) => {
+  if (!manager) return null;
+  for (const name of METHOD_CANDIDATES) {
+    if (typeof manager[name] !== 'function') continue;
+    try {
+      const res = await Promise.resolve(manager[name](num));
+      const sock = resolveSocket(res);
+      if (sock) return { sock, via: name };
+    } catch {}
   }
-  return out;
+  return null;
 };
 
 const resolveJid = async (sock, num) => {
@@ -137,19 +185,30 @@ export default {
       }
     }
 
-    const pool = [];
-    if (subbots) collectSockets(subbots, pool);
-    if (mainSock && hasReport(mainSock)) pool.push(mainSock);
+    const roots = [];
+    if (subbots) roots.push(['subbots', subbots]);
+    if (bot) roots.push(['bot', bot]);
+    for (const k of ['subbots', 'subBots', 'clients', 'sockets', 'botManager', 'manager']) {
+      const g = globalThis[k];
+      if (g && g !== subbots && typeof g === 'object') roots.push([`global.${k}`, g]);
+    }
 
-    const byKey = new Map();
+    const { pairs, paths } = huntBots(roots);
+
+    const byNumber = new Map();
+    const byUser = new Map();
     const unattributed = [];
-    for (const sock of pool) {
-      const keys = [keyOf(sock?.user?.id), keyOf(sock?.user?.lid)].filter(Boolean);
-      if (!keys.length) { unattributed.push(sock); continue; }
-      for (const k of keys) {
-        if (!byKey.has(k)) byKey.set(k, []);
-        byKey.get(k).push(sock);
+    for (const p of pairs) {
+      if (p.number) {
+        if (!byNumber.has(p.number)) byNumber.set(p.number, []);
+        byNumber.get(p.number).push(p.sock);
       }
+      const u = keyOf(p.sock?.user?.id) || keyOf(p.sock?.user?.lid);
+      if (u) {
+        if (!byUser.has(u)) byUser.set(u, []);
+        byUser.get(u).push(p.sock);
+      }
+      if (!p.number && !u) unattributed.push(p.sock);
     }
 
     const seen = new Set();
@@ -158,41 +217,55 @@ export default {
     let skipped = 0;
 
     const attach = sock => {
-      if (!sock || seen.has(sock) || !isAlive(sock)) { if (sock && !isAlive(sock)) skipped++; return false; }
+      if (!sock || seen.has(sock)) return false;
+      if (!isAlive(sock)) { skipped++; return false; }
       seen.add(sock);
       sockets.push(sock);
       return true;
     };
 
-    attach(mainSock && hasReport(mainSock) ? mainSock : null);
+    if (mainSock && hasReport(mainSock)) attach(mainSock);
 
-    for (const entry of entries) {
-      if (!entry || entry === mainSock) continue;
-      if (entry.isMain) continue;
-      const keys = [keyOf(entry.number), keyOf(entry.jid)].filter(Boolean);
-      let sock = null;
-      for (const k of keys) {
-        const candidate = (byKey.get(k) || []).find(s => !seen.has(s));
-        if (candidate) { sock = candidate; break; }
+    const subEntries = entries.filter(x => x && x !== mainSock && !x.isMain);
+    for (const entry of subEntries) {
+      const num = keyOf(entry.number);
+      let sock = (byNumber.get(num) || []).find(s => !seen.has(s)) || null;
+      let via = sock ? 'árbol' : '';
+
+      if (!sock) {
+        const probed = await probe(subbots, num);
+        if (probed) { sock = probed.sock; via = probed.via; }
+      }
+      if (!sock) {
+        const alt = keyOf(entry.jid);
+        for (const k of [num, alt]) {
+          const cand = (byUser.get(k) || []).find(s => !seen.has(s));
+          if (cand) { sock = cand; via = 'user.id'; break; }
+        }
       }
       if (!sock) sock = unattributed.find(s => !seen.has(s)) || null;
-      const okAttach = attach(sock);
-      mapping.push(`+${entry.number || '?'} → ${okAttach ? '✅' : '❌ sin socket'}`);
+      mapping.push(`+${entry.number || '?'} → ${attach(sock) ? `✅ ${via || 'suelto'}` : '❌'}`);
     }
 
-    if (!sockets.length && unattributed.length) {
-      for (const s of unattributed) if (sockets.length < MAX_POOL) attach(s);
+    if (sockets.length - 1 < subEntries.length) {
+      for (const s of unattributed) {
+        if (sockets.length - 1 >= subEntries.length) break;
+        attach(s);
+      }
     }
 
     if (debug) {
       const main = sockets[0];
-      const props = subbots ? inventory(subbots).slice(0, 24) : [];
+      const own = subbots ? Object.getOwnPropertyNames(subbots).join(' ') : 'n/d';
+      const methods = subbots ? [...ownNames(subbots, 2)].filter(n => typeof subbots[n] === 'function').join(' ') : 'n/d';
       const lines = [
-        `${e1} *Diagnóstico*`,
-        `> Entradas: ${entries.length} · sockets: ${sockets.length} · descartados: ${skipped}`,
-        `> query(): ${typeof main?.query} · reportUser(): ${typeof main?.reportUser}`,
-        `> user: ${main?.user?.id || 'n/d'}`,
-        props.length ? `> Props gestor: ${props.join(' ')}` : '> Props gestor: n/d',
+        `${e1} *Diagnóstico v5*`,
+        `> sub-bots: ${subEntries.length} · pares encontrados: ${pairs.length} · sockets: ${sockets.length}`,
+        `> query(): ${typeof main?.query} · user: ${main?.user?.id || 'n/d'}`,
+        `> Propias gestor: ${own}`,
+        `> Métodos gestor: ${methods}`,
+        `> Rutas:\n${paths.slice(0, 12).map(p => `> • ${p}`).join('\n') || '> • nada'}`,
+        pairs.length ? `> Pares:\n${pairs.slice(0, 10).map(p => `> • ${p.path} → +${p.number || '?'}`).join('\n')}` : '> Pares: ninguno',
         mapping.length ? `> Emparejado:\n${mapping.map(x => `> • ${x}`).join('\n')}` : ''
       ];
 
@@ -209,7 +282,7 @@ export default {
 
     if (sockets.length < 2) {
       await m.react('❌');
-      return m.reply(`> ${e2} Solo hay ${sockets.length} socket utilizable. Probá *${prefix}ban debug ${targetNum}* y pegá la salida.`);
+      return m.reply(`> ${e2} Solo ${sockets.length} socket utilizable. Corré *${prefix}ban debug ${targetNum}* y pegá la salida.`);
     }
 
     const total = times * sockets.length;
