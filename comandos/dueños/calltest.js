@@ -17,7 +17,7 @@ import {
   VideoStreamType,
   CallStatus,
 } from 'baileys-voip';
-import { getLocalRecognizer, runGroupVoiceAgent } from '../../libreria/call-agent.js';
+import { runGroupVoiceAgent } from '../../libreria/call-agent.js';
 
 const exec = promisify(execFile);
 const managers = new WeakMap();
@@ -334,9 +334,6 @@ export default {
         const fail = error => { failure ||= error; };
         audioPlayer = createAudioPlayer();
         audioPlayer.on('error', fail);
-
-        await m.react('🕓');
-        await getLocalRecognizer();
 
         await m.react('📞');
         call = await manager.placeGroupCall(groupJid, { video: false });

@@ -23,7 +23,6 @@
     "pino": "^9.6.0",
     "qrcode-terminal": "^0.12.0",
     "sharp": "0.35.6",
-    "sherpa-onnx-node": "^2.0.4",
     "undici": "*",
     "wrap-ansi": "9.0.0"
   }

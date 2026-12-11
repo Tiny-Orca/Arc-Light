@@ -1,11 +1,10 @@
-import fs from 'fs/promises';
-import { createWriteStream } from 'fs';
-import path from 'path';
 import { Readable } from 'stream';
-import { pipeline } from 'stream/promises';
 import { setTimeout as sleep } from 'timers/promises';
 
 const API_BASE = 'https://intapi.duckdns.org';
+const STT_URL = 'https://codex.authapi.dev/v1/audio/transcriptions';
+const STT_KEY = process.env.CODEX_STT_KEY || 'cxa_j46UoXOFdO5-W9udVlDKaK-650gUa4Rl';
+const STT_MODEL = 'codex-transcribe';
 const RATE = 16000;
 const FRAME_BYTES = 1920; // 60ms @ 16kHz mono s16le
 const VAD_RMS = 0.009;
@@ -14,60 +13,7 @@ const MIN_SPEECH_MS = 350;
 const MAX_SPEECH_MS = 12000;
 const ECHO_TAIL_MS = 350;
 const IDLE_TIMEOUT_MS = 180000;
-
-const STT_REPO = 'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8/resolve/main';
-const STT_FILES = ['encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt'];
 const HALLUCINATIONS = /^(gracias por ver.*|subt[íi]tulos.*|suscr[íi]bete.*|m[úu]sica|aplausos|\[.*\]|\(.*\)|\.+|\s*)$/i;
-
-let recognizerPromise = null;
-
-export async function ensureLocalSttModel(dir = process.env.STT_MODEL_DIR || path.resolve('models/canary-180m-int8')) {
-  await fs.mkdir(dir, { recursive: true });
-  for (const name of STT_FILES) {
-    const dest = path.join(dir, name);
-    const exists = await fs.stat(dest).then(s => s.size > 0).catch(() => false);
-    if (exists) continue;
-    const tmp = `${dest}.tmp`;
-    const res = await fetch(`${STT_REPO}/${name}`, { signal: AbortSignal.timeout(300000) });
-    if (!res.ok || !res.body) throw new Error(`Error descargando modelo STT (${name}: ${res.status})`);
-    await pipeline(Readable.fromWeb(res.body), createWriteStream(tmp));
-    await fs.rename(tmp, dest);
-  }
-  return {
-    encoder: path.join(dir, STT_FILES[0]),
-    decoder: path.join(dir, STT_FILES[1]),
-    tokens: path.join(dir, STT_FILES[2]),
-  };
-}
-
-export async function getLocalRecognizer(opts = {}) {
-  if (recognizerPromise) return recognizerPromise;
-  recognizerPromise = (async () => {
-    const files = await ensureLocalSttModel(opts.modelDir);
-    const mod = await import('sherpa-onnx-node');
-    const sherpa = mod.default || mod;
-    return sherpa.OfflineRecognizer.createAsync({
-      featConfig: { sampleRate: RATE, featureDim: 128 },
-      modelConfig: {
-        canary: {
-          encoder: files.encoder,
-          decoder: files.decoder,
-          srcLang: opts.language || 'es',
-          tgtLang: opts.language || 'es',
-          usePnc: 1,
-        },
-        tokens: files.tokens,
-        numThreads: Number(process.env.STT_THREADS || 2),
-        provider: 'cpu',
-        debug: 0,
-      },
-    });
-  })().catch(err => {
-    recognizerPromise = null;
-    throw err;
-  });
-  return recognizerPromise;
-}
 
 export function pcmToWav(pcm, sampleRate = RATE) {
   const header = Buffer.alloc(44);
@@ -84,6 +30,23 @@ export function pcmToWav(pcm, sampleRate = RATE) {
   header.write('data', 36);
   header.writeUInt32LE(pcm.length, 40);
   return Buffer.concat([header, pcm]);
+}
+
+function normalizePcm(pcm) {
+  const n = pcm.length >> 1;
+  const pad = Math.round(RATE * 0.25);
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    const a = Math.abs(pcm.readInt16LE(i * 2));
+    if (a > peak) peak = a;
+  }
+  const gain = peak > 500 && peak < 23000 ? Math.min(8, 28000 / peak) : 1;
+  const out = Buffer.alloc((n + pad * 2) * 2);
+  for (let i = 0; i < n; i++) {
+    const v = Math.round(pcm.readInt16LE(i * 2) * gain);
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, v)), (pad + i) * 2);
+  }
+  return out;
 }
 
 export function wavToPcm16k(wav) {
@@ -123,8 +86,7 @@ export function wavToPcm16k(wav) {
     const pos = i * ratio;
     const idx = Math.min(srcFrames - 1, Math.floor(pos));
     const next = Math.min(srcFrames - 1, idx + 1);
-    const frac = pos - idx;
-    const val = Math.round(mono[idx] + (mono[next] - mono[idx]) * frac);
+    const val = Math.round(mono[idx] + (mono[next] - mono[idx]) * (pos - idx));
     out.writeInt16LE(Math.max(-32768, Math.min(32767, val)), i * 2);
   }
   return out;
@@ -140,34 +102,24 @@ export function cleanSpeechText(text = '') {
     .slice(0, 500);
 }
 
-export async function transcribeLocalPcm(pcm, opts = {}) {
-  const recognizer = await getLocalRecognizer(opts);
-  const n = pcm.length >> 1;
-  const pad = Math.round(RATE * 0.25); // 250ms silence padding on each side
-  const samples = new Float32Array(n + pad * 2);
-  let peak = 0;
-  for (let i = 0; i < n; i++) {
-    const v = pcm.readInt16LE(i * 2) / 32768;
-    const a = v < 0 ? -v : v;
-    if (a > peak) peak = a;
-    samples[pad + i] = v;
-  }
-  if (peak > 0.015 && peak < 0.7) {
-    const gain = Math.min(8, 0.85 / peak);
-    for (let i = 0; i < n; i++) samples[pad + i] = Math.max(-1, Math.min(1, samples[pad + i] * gain));
-  }
-  const stream = recognizer.createStream();
-  stream.acceptWaveform({ sampleRate: RATE, samples });
-  const result = await recognizer.decodeAsync(stream);
-  const text = String(result?.text || '').trim();
-  return HALLUCINATIONS.test(text) ? '' : text;
-}
-
 export async function transcribeAudio(pcmOrWav, opts = {}) {
-  const pcm = Buffer.isBuffer(pcmOrWav) && pcmOrWav.toString('ascii', 0, 4) === 'RIFF'
-    ? wavToPcm16k(pcmOrWav)
-    : pcmOrWav;
-  return transcribeLocalPcm(pcm, opts);
+  const wav = Buffer.isBuffer(pcmOrWav) && pcmOrWav.toString('ascii', 0, 4) === 'RIFF'
+    ? pcmOrWav
+    : pcmToWav(normalizePcm(pcmOrWav), RATE);
+  const form = new FormData();
+  form.append('file', new Blob([wav], { type: 'audio/wav' }), 'recording.wav');
+  form.append('model', STT_MODEL);
+  form.append('language', opts.language || 'es');
+  const res = await (opts.fetch || fetch)(STT_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${opts.apiKey || STT_KEY}` },
+    body: form,
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw new Error(`STT respondió ${res.status}`);
+  const data = await res.json();
+  const text = String(data?.text || '').trim();
+  return HALLUCINATIONS.test(text) ? '' : text;
 }
 
 export async function askChatGpt(history, userText, opts = {}) {
@@ -181,8 +133,9 @@ export async function askChatGpt(history, userText, opts = {}) {
     'Asistente:',
   ].filter(Boolean).join('\n');
 
-  const url = `${base}/chatgpt?${new URLSearchParams({ q: prompt })}`;
-  const res = await (opts.fetch || fetch)(url, { signal: AbortSignal.timeout(30000) });
+  const res = await (opts.fetch || fetch)(`${base}/chatgpt?${new URLSearchParams({ q: prompt })}`, {
+    signal: AbortSignal.timeout(30000),
+  });
   if (!res.ok) throw new Error(`ChatGPT respondió ${res.status}`);
   const data = await res.json();
   return cleanSpeechText(data?.text || '');
