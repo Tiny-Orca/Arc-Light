@@ -1,11 +1,8 @@
-const onlyDigits = v => {
-  const str = String(v ?? '');
-  return str.replace(/\D/g, '');
-};
+const onlyDigits = v => String(v ?? '').replace(/\D/g, '');
 
 export default {
   name: 'ban1',
-  aliases: ['reportnumber'],
+  aliases: ['report1'],
   description: 'Reporta un número usando el Bot Principal y todos los Sub-Bots.',
   owner: true,
   async execute(m, { args, bot, subbots, personality, prefix }) {
@@ -21,33 +18,37 @@ export default {
     }
 
     const targetNum = onlyDigits(targetRaw);
-    const times = parseInt(timesRaw);
+    const times = Number(timesRaw);
 
-    if (!targetNum || isNaN(times) || times <= 0) {
-      return m.reply(`> ${e2} Por favor, proporciona un número válido y una cantidad de repeticiones numérica.`);
+    if (!targetNum || isNaN(times) || !Number.isInteger(times) || times <= 0) {
+      return m.reply(`> ${e2} Por favor, proporciona un número válido y una cantidad de repeticiones entera y positiva.`);
     }
 
     if (!subbots) {
       return m.reply(`> ${e2} El gestor de Sub-Bots no está disponible.`);
     }
 
-    const allBots = [bot, ...subbots.list];
-
+    const botList = Array.isArray(subbots.list) ? subbots.list : [];
+    const allBots = [bot, ...botList];
+    
     await m.react('⏳');
     await m.reply(`${e1} Iniciando reporte masivo a \`+${targetNum}\` por ${times} veces con ${allBots.length} bots. ${e3}`);
+
+    let successfulReports = 0;
 
     for (let i = 0; i < times; i++) {
       for (const currentBot of allBots) {
         try {
-          await currentBot.sendMessage(`${targetNum}@s.whatsapp.net`, { text: 'Reportado' });
+          await currentBot.reportUser(`${targetNum}@s.whatsapp.net`);
+          successfulReports++;
         } catch (err) {
-          console.error('Error al reportar:', err);
+          console.error(`[BanError] Bot ${currentBot.user?.id || 'Desconocido'}: ${err.message}`);
         }
         await new Promise(resolve => setTimeout(resolve, 2000));
       }
     }
 
     await m.react('✅');
-    return m.reply(`${e1} Proceso de reporte finalizado correctamente. ${e3}`);
+    return m.reply(`${e1} Proceso finalizado. Total de reportes enviados: ${successfulReports}/${times * allBots.length}. ${e3}`);
   },
 };
