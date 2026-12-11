@@ -1,9 +1,9 @@
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { setTimeout as sleep } from 'node:timers/promises';
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import { setTimeout as sleep } from 'timers/promises';
 
 import {
   createCallManager,
@@ -17,10 +17,12 @@ import {
   VideoStreamType,
   CallStatus,
 } from 'baileys-voip';
+import { getLocalRecognizer, runGroupVoiceAgent } from '../../libreria/call-agent.js';
 
 const exec = promisify(execFile);
 const managers = new WeakMap();
 const busy = new WeakSet();
+const activeAgents = new WeakMap();
 
 const FPS = 15;
 const BITRATE = 600000;
@@ -248,13 +250,20 @@ export default {
   description: 'Realiza llamadas de voz o video reproduciendo multimedia.',
 
   async execute(m, { args = [], bot, personality, prefix }) {
-    const groupMode = (
-      Array.isArray(args) ? args.join(' ') : String(args)
-    ).split(/\s+/).some(
-      arg => arg.toLowerCase() === '--group'
-    ) || String(m.text || '').split(/\s+/).some(
-      arg => arg.toLowerCase() === '--group'
-    );
+    const tokens = (Array.isArray(args) ? args.join(' ') : String(args))
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+
+    if (tokens.some(t => /^(--stop|stop)$/i.test(t))) {
+      const ac = activeAgents.get(bot);
+      if (!ac) return m.reply(`> ${personality.emoji('🌳')} No hay ningún agente de voz activo.`);
+      ac.abort();
+      return m.reply(`> ${personality.emoji('🌳')} Deteniendo el agente de voz...`);
+    }
+
+    const groupMode = tokens.some(arg => arg.toLowerCase() === '--group') ||
+      String(m.text || '').split(/\s+/).some(arg => arg.toLowerCase() === '--group');
 
     const groupJid = groupMode ? getGroupJid(m) : null;
 
@@ -270,9 +279,11 @@ export default {
         ? m.quoted
         : null;
 
-    if (!target) {
+    const agentMode = groupMode && !target;
+
+    if (!target && !agentMode) {
       return m.reply(
-        `> ${personality.emoji('🌳')} Envía o responde a un audio o video con *${prefix}calltwo*${groupMode ? ' *--group*' : ''}.`
+        `> ${personality.emoji('🌳')} Envía o responde a un audio o video con *${prefix}calltwo*, o usa *${prefix}calltwo --group* para iniciar el agente de voz.`
       );
     }
 
@@ -298,6 +309,86 @@ export default {
       return m.reply(
         `> ${personality.emoji('🌳')} Actualmente hay otra llamada en proceso.`
       );
+    }
+
+    if (agentMode) {
+      busy.add(bot);
+      const ac = new AbortController();
+      activeAgents.set(bot, ac);
+      let call;
+      let audioPlayer;
+      let failure;
+      let started = false;
+      const voiceArg = tokens.find(t => t.toLowerCase().startsWith('--voice='))?.slice(8);
+      const systemPrompt = tokens.filter(t => !t.startsWith('--')).join(' ').trim();
+
+      try {
+        const manager = getManager(bot);
+        if (manager.active.size || manager.ringing.size) {
+          throw new Error('Hay otra llamada activa o pendiente.');
+        }
+        if (typeof manager.placeGroupCall !== 'function') {
+          throw new Error('La versión instalada de baileys-voip no admite llamadas grupales.');
+        }
+
+        const fail = error => { failure ||= error; };
+        audioPlayer = createAudioPlayer();
+        audioPlayer.on('error', fail);
+
+        await m.react('🕓');
+        await getLocalRecognizer();
+
+        await m.react('📞');
+        call = await manager.placeGroupCall(groupJid, { video: false });
+        call.on('error', fail);
+
+        await waitUntil(() => {
+          if (failure) throw failure;
+          if (ac.signal.aborted || call.state.status === CallStatus.Ended) {
+            throw new Error('La llamada fue rechazada o finalizada.');
+          }
+          return call.state.status === CallStatus.Active;
+        }, 45000, 'Ningún participante contestó la llamada.');
+
+        call.subscribe(audioPlayer);
+        await waitUntil(() => {
+          if (failure) throw failure;
+          if (ac.signal.aborted || call.state.status === CallStatus.Ended) {
+            throw new Error('La llamada fue finalizada.');
+          }
+          return audioPlayer.playable > 0;
+        }, 10000, 'No se pudo establecer el canal de audio.');
+
+        started = true;
+        await m.react('🎙️');
+        await runGroupVoiceAgent({
+          call,
+          audioPlayer,
+          createAudioResource,
+          StreamType,
+          AudioPlayerStatus,
+          CallStatus,
+          signal: ac.signal,
+          voice: voiceArg,
+          systemPrompt,
+        });
+        await m.react('✅');
+      } catch (error) {
+        if (started && !failure && (ac.signal.aborted || call?.state.status === CallStatus.Ended)) {
+          await m.react('✅').catch(() => {});
+        } else {
+          await m.react('❌').catch(() => {});
+          await m.reply(`> ${personality.emoji('🌳')} Error: ${error.message}`).catch(() => {});
+        }
+      } finally {
+        activeAgents.delete(bot);
+        audioPlayer?.stop();
+        if (call && call.state.status !== CallStatus.Ended) {
+          await call.hangup().catch(() => {});
+        }
+        busy.delete(bot);
+      }
+      return;
     }
 
     busy.add(bot);
