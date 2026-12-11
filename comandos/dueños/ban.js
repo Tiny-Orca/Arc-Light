@@ -20,6 +20,14 @@ const toSocket = x => {
   return null;
 };
 
+const toArray = list => {
+  if (!list) return [];
+  if (list instanceof Map || list instanceof Set) return [...list.values()];
+  if (Array.isArray(list)) return list;
+  if (typeof list === 'object') return Object.values(list);
+  return [];
+};
+
 const resolveJid = async (sock, num) => {
   const pn = `${num}@${WA_NET}`;
   try {
@@ -78,25 +86,39 @@ export default {
     }
 
     const mainSock = toSocket(bot?.sock || bot?.socket || bot);
-    const active = subbots && typeof subbots.getActiveBots === 'function'
-      ? (await Promise.resolve(subbots.getActiveBots(null, true).catch?.(() => [])).catch(() => [])) || []
-      : [];
-
-    const list = Array.isArray(active) ? active : [];
-    const subs = list.filter(x => x && !x.isMain && keyOf(x.number));
+    const mainNum = keyOf(mainSock?.user?.id) || keyOf(bot?.number) || keyOf(m.senderNumber);
 
     let index = [];
     if (subbots && typeof subbots.list === 'function') {
-      try {
-        const raw = await Promise.resolve(subbots.list());
-        index = (Array.isArray(raw) ? raw : []).filter(Boolean);
-      } catch {}
+      try { index = toArray(await Promise.resolve(subbots.list())).filter(Boolean); } catch {}
     }
+
     const byNumber = new Map();
     for (const item of index) {
-      const n = keyOf(item.number);
+      const n = keyOf(item?.number) || keyOf(item?.jid);
       if (n) byNumber.set(n, item);
     }
+
+    const nums = new Set();
+    const addEntries = list => {
+      for (const e of toArray(list)) {
+        if (!e || e === mainSock || e.isMain) continue;
+        const n = keyOf(e.number) || keyOf(e.jid) || keyOf(toSocket(e)?.user?.id);
+        if (n && n !== mainNum) nums.add(n);
+      }
+    };
+
+    if (subbots && typeof subbots.getActiveBots === 'function') {
+      for (const call of [() => subbots.getActiveBots(null, true), () => subbots.getActiveBots()]) {
+        try {
+          const res = await Promise.resolve(call());
+          if (toArray(res).length) { addEntries(res); break; }
+        } catch (err) {
+          console.error(`[BanError] getActiveBots: ${describe(err)}`);
+        }
+      }
+    }
+    for (const n of byNumber.keys()) if (n !== mainNum) nums.add(n);
 
     const seen = new Set();
     const sockets = [];
@@ -113,11 +135,10 @@ export default {
 
     if (mainSock) attach(mainSock);
 
-    for (const entry of subs) {
-      const num = keyOf(entry.number);
+    for (const num of nums) {
       let sock = null;
 
-      if (subbots && typeof subbots.isBotConnected === 'function') {
+      if (typeof subbots?.isBotConnected === 'function') {
         try { if (!subbots.isBotConnected(num)) { skipped++; mapping.push(`+${num} → cerrado`); continue; } } catch {}
       }
 
@@ -132,8 +153,8 @@ export default {
     if (debug) {
       const main = sockets[0];
       const lines = [
-        `${e1} *Diagnóstico v6*`,
-        `> sub-bots: ${subs.length} · sockets: ${sockets.length} · descartados: ${skipped}`,
+        `${e1} *Diagnóstico v7*`,
+        `> números: ${nums.size} · sockets: ${sockets.length} · descartados: ${skipped}`,
         `> query(): ${typeof main?.query} · user: ${main?.user?.id || 'n/d'}`,
         mapping.length ? `> Emparejado:\n${mapping.map(x => `> • ${x}`).join('\n')}` : '> Sin sub-bots activos.'
       ];
@@ -166,7 +187,7 @@ export default {
 
     for (let round = 1; round <= times; round++) {
       const batch = sockets.map((sock, i) => (async () => {
-        if (i) await new Promise(r => setTimeout(r, 350));
+        if (i) await new Promise(r => setTimeout(r, i * 350));
         try {
           await fire(sock, jids.get(sock));
           ok++;
