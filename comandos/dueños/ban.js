@@ -1,24 +1,61 @@
 const onlyDigits = v => String(v ?? '').replace(/\D/g, '');
-const REPORT_METHODS = ['reportUser', 'reportSpam', 'report'];
-const SOCKET_KEYS = ['sock', 'socket', 'client', 'conn', 'waSocket', 'connection'];
 
-const hasReport = o => !!o && REPORT_METHODS.some(k => typeof o[k] === 'function');
+const SPAM_FLOW = 'account_info_report';
+const REPORT_TIMEOUT = 20_000;
+const WA_NET = 's.whatsapp.net';
 
-const toSocket = entry => {
-  if (!entry || (typeof entry !== 'object' && typeof entry !== 'function')) return null;
-  if (hasReport(entry)) return entry;
-  for (const k of SOCKET_KEYS) if (hasReport(entry[k])) return entry[k];
-  for (const k of SOCKET_KEYS) if (typeof entry[k]?.sendMessage === 'function') return entry[k];
-  if (typeof entry.sendMessage === 'function') return entry;
+const hasQuery = n => !!n && typeof n.query === 'function' && typeof n.sendNode === 'function';
+const hasReport = n => !!n && (hasQuery(n) || typeof n.reportUser === 'function');
+
+const deepSocket = (node, depth = 0, seen = new Set()) => {
+  if (!node || depth > 4) return null;
+  if (typeof node !== 'object' && typeof node !== 'function') return null;
+  if (seen.has(node)) return null;
+  seen.add(node);
+
+  if (hasReport(node)) return node;
+
+  for (const key of Object.keys(node)) {
+    if (key === 'parent' || key === 'store' || key === 'authState' || key === 'keys') continue;
+    let value;
+    try { value = node[key]; } catch { continue; }
+    if (!value || (typeof value !== 'object' && typeof value !== 'function')) continue;
+    const found = deepSocket(value, depth + 1, seen);
+    if (found) return found;
+  }
   return null;
 };
 
 const isAlive = s => !s?.ws || s.ws.isOpen !== false;
 
+const resolveJid = async (sock, num) => {
+  const pn = `${num}@${WA_NET}`;
+  try {
+    const lid = await sock?.signalRepository?.lidMapping?.getLIDForPN?.(pn);
+    if (lid) return lid;
+  } catch {}
+  return pn;
+};
+
 const fire = async (sock, jid) => {
-  const method = REPORT_METHODS.find(k => typeof sock[k] === 'function');
-  if (!method) throw new Error('El socket no expone método de reporte.');
-  return sock[method](jid);
+  if (typeof sock.query === 'function') {
+    return sock.query(
+      {
+        tag: 'iq',
+        attrs: { xmlns: 'spam', to: WA_NET, type: 'set' },
+        content: [{ tag: 'spam_list', attrs: { jid, spam_flow: SPAM_FLOW } }]
+      },
+      REPORT_TIMEOUT
+    );
+  }
+  if (typeof sock.reportUser === 'function') return sock.reportUser(jid);
+  throw new Error('el socket no expone query() ni reportUser()');
+};
+
+const describe = err => {
+  const code = err?.output?.statusCode ?? err?.data?.code;
+  const text = err?.output?.payload?.message || err?.message || String(err);
+  return code ? `${code} ${text}` : text;
 };
 
 export default {
@@ -31,20 +68,18 @@ export default {
     const e2 = personality.emoji('🌳');
     const e3 = personality.emoji('🍁');
 
-    const targetNum = onlyDigits(args[0]);
-    const times = Number(args[1]);
+    const debug = (args[0] || '').toLowerCase() === 'debug';
+    const targetNum = onlyDigits(debug ? args[1] : args[0]);
+    const times = debug ? 1 : Number(args[1]);
 
-    if (!targetNum || !args[1]) {
-      return m.reply(`> ${e2} Uso incorrecto. Ejemplo: *${prefix}ban 504xxxxxxx 5*`);
+    if (!targetNum) {
+      return m.reply(`> ${e2} Uso: *${prefix}ban 504xxxxxxx 5* — diagnóstico: *${prefix}ban debug 504xxxxxxx*`);
     }
     if (targetNum.length < 8 || targetNum.length > 15) {
       return m.reply(`> ${e2} El número debe incluir código de país (entre 8 y 15 dígitos).`);
     }
     if (!Number.isInteger(times) || times <= 0) {
       return m.reply(`> ${e2} La cantidad de repeticiones debe ser un entero positivo.`);
-    }
-    if (times > 50) {
-      return m.reply(`> ${e2} Máximo *50* repeticiones por ejecución.`);
     }
 
     const pushList = (out, list) => {
@@ -60,62 +95,91 @@ export default {
 
       if (subbots) {
         if (typeof subbots.getActiveBots === 'function') {
-          const variants = [() => subbots.getActiveBots(null, true), () => subbots.getActiveBots()];
-          for (const call of variants) {
+          for (const call of [() => subbots.getActiveBots(null, true), () => subbots.getActiveBots()]) {
             try {
               const res = await Promise.resolve(call());
-              if ((Array.isArray(res) && res.length) || (res instanceof Map && res.size)) {
-                pushList(out, res);
-                break;
+              if (res instanceof Map || Array.isArray(res)) { pushList(out, res); break; }
+              if (res && typeof res === 'object') {
+                pushList(out, res.bots || res.list || res.data || res.items);
+                if (Array.isArray(res.bots) || Array.isArray(res.list)) break;
               }
             } catch (err) {
-              console.error(`[BanError] getActiveBots: ${err?.message || err}`);
+              console.error(`[BanError] getActiveBots: ${describe(err)}`);
             }
           }
         }
         pushList(out, subbots.bots);
         pushList(out, subbots.sessions);
+        pushList(out, subbots.active);
       }
       return out;
     };
 
+    const entries = await collect();
     const seen = new Set();
     const sockets = [];
+    const rejects = [];
     let skipped = 0;
 
-    for (const entry of await collect()) {
-      const sock = toSocket(entry);
-      if (!sock || seen.has(sock)) { if (!sock) skipped++; continue; }
+    for (const entry of entries) {
+      const sock = deepSocket(entry);
+      if (!sock) {
+        skipped++;
+        if (debug) rejects.push(`entrada sin socket: ${entry?.constructor?.name || typeof entry} → [${Object.keys(entry || {}).slice(0, 8).join(', ')}]`);
+        continue;
+      }
+      if (seen.has(sock)) continue;
       seen.add(sock);
-      if (!isAlive(sock)) { skipped++; continue; }
+      if (!isAlive(sock)) { skipped++; if (debug) rejects.push('socket cerrado'); continue; }
       sockets.push(sock);
+    }
+
+    if (debug) {
+      const main = sockets[0];
+      const lines = [
+        `${e1} *Diagnóstico*`,
+        `> Entradas: ${entries.length} · sockets válidos: ${sockets.length} · descartados: ${skipped}`,
+        `> query(): ${typeof main?.query} · reportUser(): ${typeof main?.reportUser}`,
+        `> user: ${main?.user?.id || 'n/d'}`,
+        rejects.length ? `> Rechazos:\n${rejects.slice(0, 8).map(r => `> • ${r}`).join('\n')}` : ''
+      ];
+
+      if (!main) return m.reply(lines.filter(Boolean).join('\n'));
+
+      try {
+        const jid = await resolveJid(main, targetNum);
+        await fire(main, jid);
+        return m.reply([...lines, `> ✅ Enviado a ${jid}`].filter(Boolean).join('\n'));
+      } catch (err) {
+        return m.reply([...lines, `> ❌ ${describe(err)}`].filter(Boolean).join('\n'));
+      }
     }
 
     if (!sockets.length) {
       await m.react('❌');
-      return m.reply(`> ${e2} No se encontró ningún socket operativo (${skipped} descartados). Revisá el gestor de Sub-Bots.`);
+      return m.reply(`> ${e2} Ningún socket operativo (${skipped} descartados). Probá *${prefix}ban debug ${targetNum}*.`);
     }
 
-    const jid = `${targetNum}@s.whatsapp.net`;
     const total = times * sockets.length;
     let ok = 0;
-    let fail = 0;
+    const errors = [];
 
     await m.react('⏳');
-    await m.reply(
-      `${e1} Reportando \`+${targetNum}\` ×${times} con *${sockets.length}* bots ` +
-      `(*${total}* envíos)${skipped ? `, ${skipped} omitidos` : ''}. ${e3}`
-    );
+    await m.reply(`${e1} Reportando \`+${targetNum}\` ×${times} con *${sockets.length}* bots (*${total}* envíos). ${e3}`);
+
+    const jids = new Map();
+    for (const sock of sockets) jids.set(sock, await resolveJid(sock, targetNum));
 
     for (let round = 1; round <= times; round++) {
       const batch = sockets.map((sock, i) => (async () => {
-        if (i) await new Promise(r => setTimeout(r, i * 350));
+        if (i) await new Promise(r => setTimeout(r, 350));
         try {
-          await fire(sock, jid);
+          await fire(sock, jids.get(sock));
           ok++;
         } catch (err) {
-          fail++;
-          console.error(`[BanError] ronda ${round}: ${err?.message || err}`);
+          const msg = describe(err);
+          if (!errors.includes(msg)) errors.push(msg);
+          console.error(`[BanError] ronda ${round} (${sock?.user?.id || 'socket'}): ${msg}`);
         }
       })());
 
@@ -125,12 +189,12 @@ export default {
 
     await m.react(ok ? '✅' : '❌');
 
-    const resumen = `${e1} Finalizado: *${ok}/${total}* reportes aceptados` +
-      (fail ? `, *${fail}* fallidos` : '') +
+    const resumen = `${e1} Finalizado: *${ok}/${total}* aceptados` +
+      (total - ok ? `, *${total - ok}* fallidos` : '') +
       (skipped ? `, *${skipped}* sockets omitidos` : '') + `. ${e3}`;
 
-    if (!ok && sockets.length) {
-      return m.reply(`${resumen}\n> ${e2} Ningún envío prosperó: verificá que la build de Baileys exponga \`reportUser\`.`);
+    if (errors.length) {
+      return m.reply(`${resumen}\n> ${e2} Errores:\n${errors.slice(0, 3).map(e => `> • ${e}`).join('\n')}`);
     }
     return m.reply(resumen);
   },
