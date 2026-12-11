@@ -1,4 +1,7 @@
-const onlyDigits = v => String(v ?? '').replace(/\D/g, '');
+const onlyDigits = v => {
+  const str = String(v ?? '');
+  return str.replace(/\D/g, '');
+};
 
 export default {
   name: 'ban1',
@@ -28,17 +31,17 @@ export default {
       return m.reply(`> ${e2} El gestor de Sub-Bots no está disponible.`);
     }
 
-    const allBots = [bot, ...subbots.list]; 
-    
+    const allBots = [bot, ...subbots.list];
+
     await m.react('⏳');
     await m.reply(`${e1} Iniciando reporte masivo a \`+${targetNum}\` por ${times} veces con ${allBots.length} bots. ${e3}`);
 
     for (let i = 0; i < times; i++) {
       for (const currentBot of allBots) {
         try {
-          await currentBot.sendMessage(targetNum + '@s.whatsapp.net', { text: 'Reportado' });
+          await currentBot.sendMessage(`${targetNum}@s.whatsapp.net`, { text: 'Reportado' });
         } catch (err) {
-          
+          console.error('Error al reportar:', err);
         }
         await new Promise(resolve => setTimeout(resolve, 2000));
       }
