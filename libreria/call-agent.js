@@ -8,52 +8,53 @@ import { setTimeout as sleep } from 'timers/promises';
 const API_BASE = 'https://intapi.duckdns.org';
 const RATE = 16000;
 const FRAME_BYTES = 1920; // 60ms @ 16kHz mono s16le
-const VAD_RMS = 0.015;
-const SILENCE_MS = 850;
-const MIN_SPEECH_MS = 400;
+const VAD_RMS = 0.009;
+const SILENCE_MS = 950;
+const MIN_SPEECH_MS = 350;
 const MAX_SPEECH_MS = 12000;
 const ECHO_TAIL_MS = 350;
 const IDLE_TIMEOUT_MS = 180000;
 
-const WHISPER_REPO = 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main';
-const WHISPER_FILES = ['tiny-encoder.int8.onnx', 'tiny-decoder.int8.onnx', 'tiny-tokens.txt'];
+const STT_REPO = 'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-canary-180m-flash-en-es-de-fr-int8/resolve/main';
+const STT_FILES = ['encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt'];
 const HALLUCINATIONS = /^(gracias por ver.*|subt[íi]tulos.*|suscr[íi]bete.*|m[úu]sica|aplausos|\[.*\]|\(.*\)|\.+|\s*)$/i;
 
 let recognizerPromise = null;
 
-export async function ensureLocalWhisperModel(dir = process.env.WHISPER_MODEL_DIR || path.resolve('models/whisper-tiny')) {
+export async function ensureLocalSttModel(dir = process.env.STT_MODEL_DIR || path.resolve('models/canary-180m-int8')) {
   await fs.mkdir(dir, { recursive: true });
-  for (const name of WHISPER_FILES) {
+  for (const name of STT_FILES) {
     const dest = path.join(dir, name);
     const exists = await fs.stat(dest).then(s => s.size > 0).catch(() => false);
     if (exists) continue;
     const tmp = `${dest}.tmp`;
-    const res = await fetch(`${WHISPER_REPO}/${name}`, { signal: AbortSignal.timeout(180000) });
-    if (!res.ok || !res.body) throw new Error(`Error descargando modelo Whisper (${name}: ${res.status})`);
+    const res = await fetch(`${STT_REPO}/${name}`, { signal: AbortSignal.timeout(300000) });
+    if (!res.ok || !res.body) throw new Error(`Error descargando modelo STT (${name}: ${res.status})`);
     await pipeline(Readable.fromWeb(res.body), createWriteStream(tmp));
     await fs.rename(tmp, dest);
   }
   return {
-    encoder: path.join(dir, WHISPER_FILES[0]),
-    decoder: path.join(dir, WHISPER_FILES[1]),
-    tokens: path.join(dir, WHISPER_FILES[2]),
+    encoder: path.join(dir, STT_FILES[0]),
+    decoder: path.join(dir, STT_FILES[1]),
+    tokens: path.join(dir, STT_FILES[2]),
   };
 }
 
 export async function getLocalRecognizer(opts = {}) {
   if (recognizerPromise) return recognizerPromise;
   recognizerPromise = (async () => {
-    const files = await ensureLocalWhisperModel(opts.modelDir);
+    const files = await ensureLocalSttModel(opts.modelDir);
     const mod = await import('sherpa-onnx-node');
     const sherpa = mod.default || mod;
     return sherpa.OfflineRecognizer.createAsync({
-      featConfig: { sampleRate: RATE, featureDim: 80 },
+      featConfig: { sampleRate: RATE, featureDim: 128 },
       modelConfig: {
-        whisper: {
+        canary: {
           encoder: files.encoder,
           decoder: files.decoder,
-          language: opts.language || 'es',
-          task: 'transcribe',
+          srcLang: opts.language || 'es',
+          tgtLang: opts.language || 'es',
+          usePnc: 1,
         },
         tokens: files.tokens,
         numThreads: Number(process.env.STT_THREADS || 2),
@@ -142,8 +143,19 @@ export function cleanSpeechText(text = '') {
 export async function transcribeLocalPcm(pcm, opts = {}) {
   const recognizer = await getLocalRecognizer(opts);
   const n = pcm.length >> 1;
-  const samples = new Float32Array(n);
-  for (let i = 0; i < n; i++) samples[i] = pcm.readInt16LE(i * 2) / 32768;
+  const pad = Math.round(RATE * 0.25); // 250ms silence padding on each side
+  const samples = new Float32Array(n + pad * 2);
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    const v = pcm.readInt16LE(i * 2) / 32768;
+    const a = v < 0 ? -v : v;
+    if (a > peak) peak = a;
+    samples[pad + i] = v;
+  }
+  if (peak > 0.015 && peak < 0.7) {
+    const gain = Math.min(8, 0.85 / peak);
+    for (let i = 0; i < n; i++) samples[pad + i] = Math.max(-1, Math.min(1, samples[pad + i] * gain));
+  }
   const stream = recognizer.createStream();
   stream.acceptWaveform({ sampleRate: RATE, samples });
   const result = await recognizer.decodeAsync(stream);
@@ -313,7 +325,7 @@ export async function runGroupVoiceAgent({
     const loud = pcmRms(chunk) >= VAD_RMS;
     if (!inSpeech) {
       preRoll.push(chunk);
-      if (preRoll.length > 4) preRoll.shift();
+      if (preRoll.length > 6) preRoll.shift();
       if (loud) {
         loudStreak++;
         if (loudStreak >= 2) {
