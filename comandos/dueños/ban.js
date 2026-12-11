@@ -1,8 +1,8 @@
 const onlyDigits = v => String(v ?? '').replace(/\D/g, '');
 
 export default {
-  name: 'ban',
-  aliases: ['report'],
+  name: 'ban1',
+  aliases: ['reportnumber'],
   description: 'Reporta un número usando el Bot Principal y todos los Sub-Bots.',
   owner: true,
   async execute(m, { args, bot, subbots, personality, prefix }) {
