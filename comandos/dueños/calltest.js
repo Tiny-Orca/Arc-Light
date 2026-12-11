@@ -66,6 +66,20 @@ function isMedia(m) {
   );
 }
 
+function getGroupJid(m) {
+  return [
+    m.key?.remoteJid,
+    m.chat,
+    m.remoteJid,
+    m.from,
+    m.key?.remoteJidAlt,
+    m.raw?.key?.remoteJid,
+    m.message?.key?.remoteJid,
+  ].find(
+    jid => typeof jid === 'string' && jid.endsWith('@g.us')
+  ) || null;
+}
+
 async function inspect(file) {
   const { stdout } = await exec(FFPROBE, [
     '-v', 'error',
@@ -233,8 +247,22 @@ export default {
   aliases: [],
   description: 'Realiza llamadas de voz o video reproduciendo multimedia.',
 
-  async execute(m, { bot, personality, prefix, args = [] }) {
-    const group = args.includes('--group');
+  async execute(m, { args = [], bot, personality, prefix }) {
+    const groupMode = (
+      Array.isArray(args) ? args.join(' ') : String(args)
+    ).split(/\s+/).some(
+      arg => arg.toLowerCase() === '--group'
+    ) || String(m.text || '').split(/\s+/).some(
+      arg => arg.toLowerCase() === '--group'
+    );
+
+    const groupJid = groupMode ? getGroupJid(m) : null;
+
+    if (groupMode && !groupJid) {
+      return m.reply(
+        `> ${personality.emoji('🌳')} La opción *--group* solo puede utilizarse dentro de un grupo.`
+      );
+    }
 
     const target = isMedia(m)
       ? m
@@ -244,19 +272,11 @@ export default {
 
     if (!target) {
       return m.reply(
-        `> ${personality.emoji('🌳')} Envía o responde a un audio o video con *${prefix}calltwo*.`
+        `> ${personality.emoji('🌳')} Envía o responde a un audio o video con *${prefix}calltwo*${groupMode ? ' *--group*' : ''}.`
       );
     }
 
-    const groupJid = m.key?.remoteJid || '';
-
-    if (group && !/^\d+(?:-\d+)?@g\.us$/.test(groupJid)) {
-      return m.reply(
-        `> ${personality.emoji('🌳')} La opción *--group* solo puede utilizarse dentro de un grupo.`
-      );
-    }
-
-    const jid = group
+    const jid = groupMode
       ? groupJid
       : (
           m.key?.participant ||
@@ -267,7 +287,7 @@ export default {
 
     if (
       m.key?.fromMe ||
-      (!group && !/^\d+@(s\.whatsapp\.net|lid)$/.test(jid))
+      (!groupMode && !/^\d+@(s\.whatsapp\.net|lid)$/.test(jid))
     ) {
       return m.reply(
         `> ${personality.emoji('🌳')} No se pudo identificar al usuario de la llamada.`
@@ -321,12 +341,6 @@ export default {
         throw new Error('Hay otra llamada activa o pendiente.');
       }
 
-      if (group && typeof manager.placeGroupCall !== 'function') {
-        throw new Error(
-          'La versión instalada de baileys-voip no admite llamadas grupales.'
-        );
-      }
-
       const fail = error => {
         failure ||= error;
       };
@@ -377,15 +391,23 @@ export default {
 
       await m.react('📞');
 
-      call = group
-        ? await manager.placeGroupCall(jid, {
-            video: Boolean(info.video),
-            fps: FPS,
-          })
-        : await manager.place(jid, {
-            video: Boolean(info.video),
-            fps: FPS,
-          });
+      if (groupMode) {
+        if (typeof manager.placeGroupCall !== 'function') {
+          throw new Error(
+            'La versión instalada de baileys-voip no admite llamadas grupales.'
+          );
+        }
+
+        call = await manager.placeGroupCall(jid, {
+          video: Boolean(info.video),
+          fps: FPS,
+        });
+      } else {
+        call = await manager.place(jid, {
+          video: Boolean(info.video),
+          fps: FPS,
+        });
+      }
 
       call.on('error', fail);
 
@@ -397,8 +419,8 @@ export default {
         }
 
         return call.state.status === CallStatus.Active;
-      }, group ? 60000 : 45000, group
-        ? 'No se pudo activar la llamada grupal.'
+      }, 45000, groupMode
+        ? 'Ningún participante contestó la llamada.'
         : 'El usuario no contestó la llamada.'
       );
 
