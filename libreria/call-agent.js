@@ -2,9 +2,13 @@ import { Readable } from 'stream';
 import { setTimeout as sleep } from 'timers/promises';
 
 const API_BASE = 'https://intapi.duckdns.org';
-const STT_URL = 'https://codex.authapi.dev/v1/audio/transcriptions';
-const STT_KEY = process.env.CODEX_STT_KEY || 'cxa_j46UoXOFdO5-W9udVlDKaK-650gUa4Rl';
+const CODEX_BASE = 'https://codex.authapi.dev/v1/audio';
+const CODEX_KEY = process.env.CODEX_STT_KEY || 'cxa_j46UoXOFdO5-W9udVlDKaK-650gUa4Rl';
+const STT_URL = `${CODEX_BASE}/transcriptions`;
+const TTS_URL = `${CODEX_BASE}/speech`;
 const STT_MODEL = 'codex-transcribe';
+const TTS_MODEL = 'codex-tts';
+const CODEX_VOICE = process.env.CODEX_TTS_VOICE || 'cedar';
 const RATE = 16000;
 const FRAME_BYTES = 1920; // 60ms @ 16kHz mono s16le
 const VAD_RMS = 0.009;
@@ -112,7 +116,7 @@ export async function transcribeAudio(pcmOrWav, opts = {}) {
   form.append('language', opts.language || 'es');
   const res = await (opts.fetch || fetch)(STT_URL, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${opts.apiKey || STT_KEY}` },
+    headers: { Authorization: `Bearer ${opts.apiKey || CODEX_KEY}` },
     body: form,
     signal: AbortSignal.timeout(20000),
   });
@@ -120,6 +124,21 @@ export async function transcribeAudio(pcmOrWav, opts = {}) {
   const data = await res.json();
   const text = String(data?.text || '').trim();
   return HALLUCINATIONS.test(text) ? '' : text;
+}
+
+async function raceOk(factories, timeoutMs = 30000) {
+  const controllers = factories.map(() => new AbortController());
+  const timer = setTimeout(() => controllers.forEach(c => c.abort()), timeoutMs);
+  try {
+    return await Promise.any(factories.map((fn, i) =>
+      fn(controllers[i].signal).then(val => {
+        controllers.forEach((c, j) => { if (j !== i) c.abort(); });
+        return val;
+      })
+    ));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function askChatGpt(history, userText, opts = {}) {
@@ -133,28 +152,62 @@ export async function askChatGpt(history, userText, opts = {}) {
     'Asistente:',
   ].filter(Boolean).join('\n');
 
-  const res = await (opts.fetch || fetch)(`${base}/chatgpt?${new URLSearchParams({ q: prompt })}`, {
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok) throw new Error(`ChatGPT respondió ${res.status}`);
-  const data = await res.json();
-  return cleanSpeechText(data?.text || '');
+  const doFetch = opts.fetch || fetch;
+  const query = new URLSearchParams({ q: prompt });
+  const askEndpoint = endpoint => async signal => {
+    const res = await doFetch(`${base}${endpoint}?${query}`, { signal });
+    if (!res.ok) throw new Error(`${endpoint} respondió ${res.status}`);
+    const data = await res.json();
+    const out = cleanSpeechText(data?.text || '');
+    if (!out) throw new Error(`${endpoint} devolvió texto vacío`);
+    return out;
+  };
+
+  return raceOk([askEndpoint('/duckai'), askEndpoint('/chatgpt')], 30000);
 }
 
 export async function synthesizePiper(text, opts = {}) {
+  const clean = cleanSpeechText(text);
+  if (!clean) throw new Error('Texto vacío para TTS.');
   const base = opts.apiBase || globalThis.config?.apiUrl || API_BASE;
-  const res = await (opts.fetch || fetch)(`${base}/api/piper/tts`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      text: cleanSpeechText(text),
-      voice: opts.voice || process.env.PIPER_VOICE || 'es_MX-ald-medium',
-      speed: opts.speed ?? 1.0,
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok) throw new Error(`Piper TTS respondió ${res.status}`);
-  return Buffer.from(await res.arrayBuffer());
+  const doFetch = opts.fetch || fetch;
+  const isPiperVoice = opts.voice && /[_-]/.test(opts.voice);
+  const codexVoice = opts.codexVoice || (!isPiperVoice && opts.voice) || CODEX_VOICE;
+  const piperVoice = (isPiperVoice && opts.voice) || process.env.PIPER_VOICE || 'es_MX-ald-medium';
+
+  const checkWav = async (res, label) => {
+    if (!res.ok) throw new Error(`${label} respondió ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length <= 44 || buf.toString('ascii', 0, 4) !== 'RIFF') {
+      throw new Error(`${label} devolvió WAV inválido`);
+    }
+    return buf;
+  };
+
+  const codexTts = async signal => {
+    const res = await doFetch(TTS_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${opts.apiKey || CODEX_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ model: TTS_MODEL, input: clean, voice: codexVoice, response_format: 'wav' }),
+      signal,
+    });
+    return checkWav(res, 'codex-tts');
+  };
+
+  const piperTts = async signal => {
+    const res = await doFetch(`${base}/api/piper/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: clean, voice: piperVoice, speed: opts.speed ?? 1.0 }),
+      signal,
+    });
+    return checkWav(res, 'piper-tts');
+  };
+
+  return raceOk([codexTts, piperTts], 30000);
 }
 
 function pcmRms(buf) {
