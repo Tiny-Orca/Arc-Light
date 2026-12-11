@@ -24,7 +24,7 @@ const busy = new WeakSet();
 
 const FPS = 15;
 const BITRATE = 600000;
-const MAX_DURATION = 180;
+const MAX_DURATION = 480;
 const MAX_SIZE = 32 * 1024 ** 2;
 
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -105,7 +105,7 @@ async function inspect(file) {
 
   if (!duration || duration > MAX_DURATION) {
     throw new Error(
-      `El archivo debe durar como máximo ${MAX_DURATION} segundos.`
+      `El archivo debe durar como máximo ${MAX_DURATION / 60} minutos.`
     );
   }
 
