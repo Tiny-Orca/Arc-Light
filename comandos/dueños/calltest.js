@@ -233,7 +233,9 @@ export default {
   aliases: [],
   description: 'Realiza llamadas de voz o video reproduciendo multimedia.',
 
-  async execute(m, { bot, personality, prefix }) {
+  async execute(m, { bot, personality, prefix, args = [] }) {
+    const group = args.includes('--group');
+
     const target = isMedia(m)
       ? m
       : isMedia(m.quoted)
@@ -246,16 +248,26 @@ export default {
       );
     }
 
-    const jid = (
-      m.key?.participant ||
-      m.sender ||
-      m.key?.remoteJid ||
-      ''
-    ).replace(/:\d+@/, '@');
+    const groupJid = m.key?.remoteJid || '';
+
+    if (group && !/^\d+(?:-\d+)?@g\.us$/.test(groupJid)) {
+      return m.reply(
+        `> ${personality.emoji('🌳')} La opción *--group* solo puede utilizarse dentro de un grupo.`
+      );
+    }
+
+    const jid = group
+      ? groupJid
+      : (
+          m.key?.participant ||
+          m.sender ||
+          m.key?.remoteJid ||
+          ''
+        ).replace(/:\d+@/, '@');
 
     if (
       m.key?.fromMe ||
-      !/^\d+@(s\.whatsapp\.net|lid)$/.test(jid)
+      (!group && !/^\d+@(s\.whatsapp\.net|lid)$/.test(jid))
     ) {
       return m.reply(
         `> ${personality.emoji('🌳')} No se pudo identificar al usuario de la llamada.`
@@ -309,6 +321,12 @@ export default {
         throw new Error('Hay otra llamada activa o pendiente.');
       }
 
+      if (group && typeof manager.placeGroupCall !== 'function') {
+        throw new Error(
+          'La versión instalada de baileys-voip no admite llamadas grupales.'
+        );
+      }
+
       const fail = error => {
         failure ||= error;
       };
@@ -359,10 +377,15 @@ export default {
 
       await m.react('📞');
 
-      call = await manager.place(jid, {
-        video: Boolean(info.video),
-        fps: FPS,
-      });
+      call = group
+        ? await manager.placeGroupCall(jid, {
+            video: Boolean(info.video),
+            fps: FPS,
+          })
+        : await manager.place(jid, {
+            video: Boolean(info.video),
+            fps: FPS,
+          });
 
       call.on('error', fail);
 
@@ -374,7 +397,10 @@ export default {
         }
 
         return call.state.status === CallStatus.Active;
-      }, 45000, 'El usuario no contestó la llamada.');
+      }, group ? 60000 : 45000, group
+        ? 'No se pudo activar la llamada grupal.'
+        : 'El usuario no contestó la llamada.'
+      );
 
       if (audioPlayer) call.subscribe(audioPlayer);
       if (videoPlayer) call.subscribe(videoPlayer);
