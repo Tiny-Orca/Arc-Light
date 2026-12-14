@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "start": "node --max-old-space-size=384 --expose-gc index.js",
-    "dev": "node --watch --max-old-space-size=384 --expose-gc index.js"
+    "start": "node index.js",
+    "dev": "node index.js"
   },
   "dependencies": {
     "@napi-rs/canvas": "^0.1.0",
