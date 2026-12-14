@@ -27,7 +27,7 @@ export default {
 
     if (!isImage && !isVideo && !isSticker) {
       return m.reply(
-        `> ${personality.emoji('🌳')} Responde o envía una imagen, video de hasta 15 segundos o sticker. Usa *${prefix}s2 -noaudio* para eliminar el audio.`
+        `> ${personality.emoji('🌳')} Responde o envía una imagen, video de hasta 15 segundos o sticker. Usa *${prefix}s -noaudio* para eliminar el audio.`
       );
     }
 
