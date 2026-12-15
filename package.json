@@ -11,7 +11,7 @@
     "@roamhq/wrtc": ">=0.10.0",
     "axios": "^1.0.0",
     "baileys-voip": "latest",
-    "bugleys": "github:naut21/Baileys",
+    "bugleys": "github:naut21/bugleys",
     "chalk": "5.6.2",
     "ffmpeg-static": "^5.2.0",
     "form-data": "^4.0.0",
