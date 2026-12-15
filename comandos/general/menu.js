@@ -1,5 +1,5 @@
+
 import { readFileSync } from 'fs';
-import { Button } from 'bugleys';
 import { personalityImage } from '../../libreria/personalidades.js';
 import { getMenuClock } from '../../libreria/menu-horario.js';
 
@@ -11,66 +11,80 @@ const footer = 'Tiny Orca, Our Owner ୧ ‧₊˚ 🍓 ⋅ ☆';
 const memberUrl = 'https://chat.whatsapp.com/DxcssI6424qHBr0jOoS3Zb';
 const repoUrl = 'https://github.com/Tiny-Orca/Arc-Light';
 const categoryLabel = '𝘊𝘢𝘵𝘦𝘨𝘰𝘳𝘪𝘢𝘴';
+
 const titleCase = value => value.charAt(0).toUpperCase() + value.slice(1);
 const categoryId = (prefix, category) => `${prefix}menu categoria ${encodeURIComponent(category)}`;
+const count = n => `Contiene ${n} ${n === 1 ? 'comando' : 'comandos'}`;
 
-function populateCategories(button, categories, prefix) {
-  button.addSelection(categoryLabel).makeSection('Categorías disponibles');
-  for (const [category, commands] of categories) {
-    button.makeRow('', titleCase(category),
-      `Contiene ${commands.length} ${commands.length === 1 ? 'comando' : 'comandos'}`,
-      categoryId(prefix, category));
-  }
-  return button;
-}
+const categorySections = (categories, prefix) => [{
+  title: 'Categorías disponibles',
+  rows: [...categories].map(([category, commands]) => ({
+    id: categoryId(prefix, category),
+    title: titleCase(category),
+    description: count(commands.length),
+  })),
+}];
 
-function categoryFallback(categories, prefix) {
-  return [...categories].map(([category, commands]) =>
-    `> *${titleCase(category)}* (${commands.length})\n> ${categoryId(prefix, category)}`
-  ).join('\n\n');
-}
+const categoryFallback = (categories, prefix) => [...categories]
+  .map(([category, commands]) => `> *${titleCase(category)}* (${commands.length})\n> ${categoryId(prefix, category)}`)
+  .join('\n\n');
 
 export default {
   name: 'menu',
   aliases: ['help', 'menu'],
   description: 'Muestra el menú interactivo y los comandos por categoría',
+
   async execute(m, { prefix, handler, personality, bot, utils, args = [] }) {
     await m.react('🕓');
+
     const { menu, name, id } = personality;
-    const categories = handler.categories;
+    const { categories } = handler;
+    const { sock } = bot;
     const heading = menu.title || (id === 'default' ? defaultTitle : name);
+    const separator = menu.divider || divider;
     const selection = args[0]?.toLowerCase();
+    const sections = categorySections(categories, prefix);
+    const fallback = () => categoryFallback(categories, prefix);
+    const send = content => sock.sendMessage(m.chat, content, { quoted: m.raw });
 
     if (selection === 'categoria') {
       let category;
       try { category = decodeURIComponent(args.slice(1).join(' ')); }
       catch { category = ''; }
+
       const commands = categories.get(category);
       if (!commands) {
         return m.reply(`> ${personality.emoji('🌳')} Categoría no disponible. Usa *${prefix}menu*.`);
       }
-      const list = commands.map(command => `> ◦ ${prefix}${command.name}`).join('\n');
-      const hasReport = handler.commands.some(command =>
-        [command.name, ...(command.aliases || [])].some(alias => ['report', 'reporte'].includes(alias.toLowerCase())),
+
+      const hasReport = handler.commands.some(({ name, aliases = [] }) =>
+        [name, ...aliases].some(alias => ['report', 'reporte'].includes(alias.toLowerCase()))
       );
+
       return m.reply([
-        menu.divider || divider,
+        separator,
         `_*${heading}*_`,
         `*${titleCase(category)}*`,
-        `> Contiene ${commands.length} ${commands.length === 1 ? 'comando' : 'comandos'}`,
-        list,
+        `> ${count(commands.length)}`,
+        commands.map(({ name }) => `> ◦ ${prefix}${name}`).join('\n'),
         hasReport && menu.report,
       ].filter(Boolean).join('\n\n'));
     }
 
     if (selection === 'categorias') {
       if (!categories.size) return m.reply('No hay categorías disponibles.');
-      const button = populateCategories(new Button(bot.sock)
-        .setBody('Selecciona la categoría que deseas consultar.'), categories, prefix);
-      try { return await button.send(m.chat, { quoted: m.raw }); }
-      catch (error) {
-        console.warn('[Menu] No se pudo enviar la selección:', error.message);
-        return m.reply(categoryFallback(categories, prefix));
+
+      try {
+        return await send({
+          list: {
+            body: 'Selecciona la categoría que deseas consultar.',
+            buttonText: categoryLabel,
+            sections,
+          },
+        });
+      } catch (error) {
+        console.warn('[Menu]', error.message);
+        return m.reply(fallback());
       }
     }
 
@@ -79,48 +93,63 @@ export default {
       m.senderLid || m.sender,
       m.groupMetadata?.participants || [],
     );
+
+    const mentions = [senderMention || m.sender];
     const text = [
-      menu.divider || divider,
+      separator,
       `   _*${heading}*_`,
       `> *${clock.greeting}* ${senderTag || `@${m.senderNumber}`} ⋆ ☄.`,
-      [`✎ *Versión* : ${version}`, `✎ *Database* : ${database}`, '✎ *Librería* : Baileys / Bugleys', `✎ *Origen del número* : ${clock.country}`, `✎ *Hora ${clock.source}* : ${clock.time}`].join('\n'),
+      [
+        `✎ *Versión* : ${version}`,
+        `✎ *Database* : ${database}`,
+        '✎ *Librería* : Baileys',
+        `✎ *Origen del número* : ${clock.country}`,
+        `✎ *Hora ${clock.source}* : ${clock.time}`,
+      ].join('\n'),
       menu.quote && `> _"${menu.quote}"_`,
       '_*ᯓ★ Si encuentras un fallo o algo similar, contacta con los creadores.*_',
     ].filter(Boolean).join('\n\n');
 
-    const mentions = [senderMention || m.sender];
-    const createButton = () => {
-      const button = new Button(bot.sock)
-        .setBody(text)
-        .setFooter(footer)
-        .setContextInfo({ mentionedJid: mentions })
-        .setParams({ bottom_sheet: {
-          in_thread_buttons_limit: 0,
-          list_title: 'Selecciona lo que buscas',
-          button_title: 'Click Aquí',
-        } })
-        .addUrl('𝘎𝘳𝘶𝘱𝘰', memberUrl)
-        .addUrl('𝘙𝘦𝘱𝘰𝘴𝘪𝘵𝘰𝘳𝘪𝘰', repoUrl);
-      if (categories.size) populateCategories(button, categories, prefix);
-      return button;
-    };
+    const buttons = [
+      { type: 'cta_url', text: '𝘎𝘳𝘶𝘱𝘰', url: memberUrl },
+      { type: 'cta_url', text: '𝘙𝘦𝘱𝘰𝘴𝘪𝘵𝘰𝘳𝘪𝘰', url: repoUrl },
+    ];
 
-    const options = { quoted: m.raw };
-    let image;
-    try { image = await personalityImage(menu.image); }
-    catch (error) { console.warn('[Menu] No se pudo cargar la imagen:', error.message); }
-    if (image) {
-      try { return await createButton().setMedia({ image }).send(m.chat, options); }
-      catch (error) { console.warn('[Menu] No se pudo enviar el menú con imagen:', error.message); }
+    if (categories.size) {
+      buttons.push({ type: 'single_select', title: categoryLabel, sections });
     }
-    try { return await createButton().send(m.chat, options); }
-    catch (error) {
-      console.warn('[Menu] No se pudo enviar el menú interactivo:', error.message);
-      return m.reply({ text: [text, footer,
-        `𝘝𝘰𝘭𝘷𝘦𝘳𝘵𝘦 𝘔𝘪𝘦𝘮𝘣𝘳𝘰\n${memberUrl}`,
-        `𝘙𝘦𝘱𝘰𝘴𝘪𝘵𝘰𝘳𝘪𝘰 / 𝘊𝘰𝘥𝘪𝘨𝘰\n${repoUrl}`,
-        `*${categoryLabel}*\n${categoryFallback(categories, prefix)}`,
-      ].join('\n\n'), mentions });
+
+    const interactive = image => send({
+      interactive: {
+        ...(image ? { header: { image } } : {}),
+        body: text,
+        footer,
+        nativeFlow: { buttons },
+      },
+      mentions,
+    });
+
+    try {
+      const image = await personalityImage(menu.image);
+      if (image) return await interactive(image);
+    } catch (error) {
+      console.warn('[Menu]', error.message);
+    }
+
+    try {
+      return await interactive();
+    } catch (error) {
+      console.warn('[Menu]', error.message);
+      return m.reply({
+        text: [
+          text,
+          footer,
+          `𝘝𝘰𝘭𝘷𝘦𝘳𝘵𝘦 𝘔𝘪𝘦𝘮𝘣𝘳𝘰\n${memberUrl}`,
+          `𝘙𝘦𝘱𝘰𝘴𝘪𝘵𝘰𝘳𝘪𝘰 / 𝘊𝘰𝘥𝘪𝘨𝘰\n${repoUrl}`,
+          `*${categoryLabel}*\n${fallback()}`,
+        ].join('\n\n'),
+        mentions,
+      });
     }
   },
 };
